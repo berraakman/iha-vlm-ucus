@@ -251,3 +251,13 @@ def test_expected_phase_rules() -> None:
         assert expected_phases(v, w, v.state, current) == want, name
     v = scene("start")
     assert expected_phases(v, w, v.state, None) == {"done"}
+
+
+def test_repeated_finished_step_is_dropped_before_phase_check() -> None:
+    # A1 finding: model repeats the finished 'goto bridge' with phase transit -> plan must end up phase return
+    interp, _ = make([answer([("goto", "bridge"), ("return", "home")], phase="transit")])
+    interp.mark_completed_steps([("observe", "depot"), ("goto", "bridge")])
+    plan = run(interp)
+    rec = interp.last_call
+    assert rec is not None and rec.dropped_completed == ["goto bridge"] and rec.fixed_phase == "transit -> return"
+    assert plan.phase == "return" and [g.kind.value for g in plan.subgoals] == ["return"]

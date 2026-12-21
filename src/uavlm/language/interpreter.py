@@ -59,6 +59,7 @@ class CallRecord:
     stale: bool = False
     merged_steps: list[str] = field(default_factory=list)  # goto steps folded into the following observe/return
     fixed_phase: Optional[str] = None  # e.g. "transit -> return" when only the return step was left
+    dropped_completed: list[str] = field(default_factory=list)  # finished steps the model repeated
     claim_bboxes: dict[str, tuple[float, float, float, float]] = field(default_factory=dict)  # claim_id -> pixel bbox in the camera image (until interface/claim-bbox)
 
 
@@ -113,6 +114,7 @@ class VlmSceneInterpreter:
             try:
                 output = parse_vlm_output(reply.text)
                 self._check_ids(output, world)
+                output = self._drop_completed(output, world)
                 output = self._merge_redundant_goto(output, world)
                 output = self._fix_return_phase(output)
                 self._check_steps(output, world)
@@ -173,6 +175,19 @@ class VlmSceneInterpreter:
                     if self.last_call is not None:
                         self.last_call.merged_steps.append(f"goto {a.object_id}")
                     continue
+            kept.append(g)
+        return output.model_copy(update={"subgoals": kept}) if len(kept) != len(output.subgoals) else output
+
+    def _drop_completed(self, output: VlmOutput, world: WorldMap) -> VlmOutput:
+        """Steps the MissionTracker already reported as done are removed BEFORE the phase/step checks,
+        so the checks see the real first remaining step (found in A1: 'goto bridge -> return' + phase transit)."""
+        kept = []
+        for g in output.subgoals:
+            obj = self._resolve(world, g.target)
+            if obj is not None and self._goal_ids.get((g.kind, obj.object_id)) in self._completed:
+                if self.last_call is not None:
+                    self.last_call.dropped_completed.append(f"{g.kind} {obj.object_id}")
+                continue
             kept.append(g)
         return output.model_copy(update={"subgoals": kept}) if len(kept) != len(output.subgoals) else output
 

@@ -92,6 +92,7 @@ class CaseResult:
     claims: list[dict] = field(default_factory=list)  # subject, relation, confidence, correct (None = not judged)
     merged_steps: list[str] = field(default_factory=list)
     fixed_phase: Optional[str] = None
+    dropped_completed: list[str] = field(default_factory=list)
 
 
 NEAR_M = 150.0  # an out-of-view target closer than this may be "transit" or "search"
@@ -156,6 +157,7 @@ def run_case(interp: VlmSceneInterpreter, case: BenchCase, world: WorldMap) -> C
     exp = expected_phases(view, world, view.state, remaining[0] if remaining else None)
     res.phase, res.expected_phases, res.phase_ok = plan.phase, sorted(exp), (plan.phase in exp) if res.valid else None
     res.merged_steps, res.fixed_phase = list(rec.merged_steps), rec.fixed_phase
+    res.dropped_completed = list(rec.dropped_completed)
     for c in plan.claims:
         vf = view.visible_fraction.get(c.subject, 0.0)
         if c.subject in view.gt_boxes and vf < 0.5:
