@@ -128,6 +128,8 @@ def main(argv: Optional[list[str]] = None) -> None:
             notes.append(f"{len(rec.attempts)} deneme: " + html.escape(" | ".join(rec.errors)))
         if rec.merged_steps:
             notes.append("birleştirilen adım: " + ", ".join(rec.merged_steps))
+        if rec.fixed_phase:
+            notes.append("aşama kodda düzeltildi: " + rec.fixed_phase)
         if rec.stale:
             notes.append("geçerli çıktı yok, son geçerli plan kullanıldı")
         note_html = "".join(f"<div class='note'>{n}</div>" for n in notes)
