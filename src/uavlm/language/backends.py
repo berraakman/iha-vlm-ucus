@@ -34,6 +34,14 @@ def image_to_png(image: np.ndarray) -> bytes:
     return buf.getvalue()
 
 
+class BackendError(RuntimeError):
+    """The backend could not produce an answer (not a bad answer: no answer at all)."""
+
+    def __init__(self, message: str, latency_s: float) -> None:
+        super().__init__(message)
+        self.latency_s = latency_s
+
+
 class OllamaBackend:
     """Local backend through the Ollama server (default http://localhost:11434)."""
 
@@ -45,12 +53,13 @@ class OllamaBackend:
         num_ctx: int = 8192,
         think: bool = False,
         timeout_s: float = 120.0,
+        max_tokens: int = 1024,  # normal answers are 200-400 tokens; stops runaway generation
     ) -> None:
         import ollama  # local import: only needed when this backend is used
 
         self.model = model
         self._client = ollama.Client(host=host, timeout=timeout_s)
-        self._options = {"temperature": temperature, "num_ctx": num_ctx}
+        self._options = {"temperature": temperature, "num_ctx": num_ctx, "num_predict": max_tokens}
         self._think = think
 
     def generate(self, system: str, user: str, image: Optional[np.ndarray]) -> VlmReply:
@@ -58,12 +67,15 @@ class OllamaBackend:
         if image is not None:
             user_msg["images"] = [image_to_png(image)]
         t0 = time.perf_counter()
-        resp = self._client.chat(
-            model=self.model,
-            messages=[{"role": "system", "content": system}, user_msg],
-            options=self._options,
-            think=self._think,
-        )
+        try:
+            resp = self._client.chat(
+                model=self.model,
+                messages=[{"role": "system", "content": system}, user_msg],
+                options=self._options,
+                think=self._think,
+            )
+        except Exception as exc:  # timeout, connection refused, model not found, ...
+            raise BackendError(f"{type(exc).__name__}: {exc}", time.perf_counter() - t0) from exc
         latency = time.perf_counter() - t0
         return VlmReply(
             text=resp.message.content or "",

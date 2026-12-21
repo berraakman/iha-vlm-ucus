@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from uavlm.interfaces import SubGoalKind
-from uavlm.language.backends import VlmReply
+from uavlm.language.backends import BackendError, VlmReply
 from uavlm.language.interpreter import STALE_NOTE, InterpreterConfig, VlmSceneInterpreter, norm1000_to_pixels
 from uavlm.language.prompt import build_prompt, describe_direction, relative_direction
 from uavlm.language.schema import VlmOutputError, parse_vlm_output
@@ -24,6 +24,9 @@ class ScriptedBackend:
 
     def generate(self, system: str, user: str, image: Optional[np.ndarray]) -> VlmReply:
         self.users.append(user)
+        if self.answers[0] == "TIMEOUT":
+            self.answers.pop(0)
+            raise BackendError("ReadTimeout: timed out", 120.0)
         return VlmReply(text=self.answers.pop(0), model=self.model, latency_s=0.5)
 
 
@@ -150,3 +153,50 @@ def test_stale_plan_reuses_last_valid_plan() -> None:
 
 def test_norm1000_conversion_clamps() -> None:
     assert norm1000_to_pixels([-10, 0, 1200, 500], 1024, 768) == (0.0, 0.0, 1024.0, 384.0)
+
+
+def test_phase_must_match_first_step() -> None:
+    bad = answer([("return", "home")], phase="observe")  # Qwen 9B failure: skipped unfinished steps
+    interp, be = make([bad, answer(FULL, phase="observe")])
+    plan = run(interp)
+    assert "does not match the first remaining step" in be.users[1]
+    assert len(plan.subgoals) == 3
+
+
+def test_dropping_an_unfinished_step_is_invalid() -> None:
+    interp, be = make([answer(FULL), answer([("return", "home")], phase="return"), answer(FULL[1:])])
+    run(interp)
+    interp.mark_completed_steps([("observe", "depot")])
+    plan = run(interp)
+    assert "dropped step(s) that are not completed: goto bridge" in be.users[2]
+    assert [g.kind.value for g in plan.subgoals] == ["goto", "return"]
+
+
+def test_done_phase_needs_empty_plan() -> None:
+    interp, _ = make([answer([("return", "home")], phase="done"), answer([], phase="done")])
+    plan = run(interp)
+    assert plan.phase == "done" and plan.subgoals == ()
+
+
+def test_goto_right_before_observe_same_target_is_merged() -> None:
+    interp, be = make([answer([("goto", "depot"), *FULL])])
+    plan = run(interp)
+    rec = interp.last_call
+    assert rec is not None and len(rec.attempts) == 1 and rec.merged_steps == ["goto depot"]
+    assert [g.kind.value for g in plan.subgoals] == ["observe", "goto", "return"]
+
+
+def test_goto_to_other_target_is_not_merged() -> None:
+    interp, _ = make([answer([("goto", "tower"), *FULL])])
+    plan = run(interp)
+    assert len(plan.subgoals) == 4
+
+
+def test_backend_timeout_falls_back_without_retry() -> None:
+    interp, be = make([answer(FULL), "TIMEOUT", answer(FULL)])
+    good = run(interp)
+    stale = run(interp)
+    rec = interp.last_call
+    assert rec is not None and rec.stale and len(rec.attempts) == 1 and "backend error" in rec.errors[0]
+    assert [g.goal_id for g in stale.subgoals] == [g.goal_id for g in good.subgoals]
+    assert stale.latency_s == pytest.approx(120.0)

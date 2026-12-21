@@ -16,7 +16,7 @@ from uavlm.interfaces import (
     CameraFrame, Claim, Header, MissionCommand, SemanticPlan, SubGoal, SubGoalKind, VehicleState, WorldMap,
     WorldObject,
 )
-from uavlm.language.backends import VlmBackend, VlmReply
+from uavlm.language.backends import BackendError, VlmBackend, VlmReply
 from uavlm.language.prompt import build_prompt
 from uavlm.language.schema import UNKNOWN_OBJECT, VlmOutput, VlmOutputError, parse_vlm_output
 
@@ -57,6 +57,7 @@ class CallRecord:
     errors: list[str] = field(default_factory=list)
     output: Optional[VlmOutput] = None
     stale: bool = False
+    merged_steps: list[str] = field(default_factory=list)  # goto steps folded into the following observe
     claim_bboxes: dict[str, tuple[float, float, float, float]] = field(default_factory=dict)  # claim_id -> pixel bbox in the camera image (until interface/claim-bbox)
 
 
@@ -75,6 +76,10 @@ class VlmSceneInterpreter:
     def set_completed(self, goal_ids: Iterable[str]) -> None:
         """Called by the runtime (Dilara's MissionTracker) with the goal ids already achieved."""
         self._completed = list(goal_ids)
+
+    def mark_completed_steps(self, steps: Iterable[tuple[str, str]]) -> None:
+        """Same as set_completed, but with (kind, target_id) pairs; registers ids if needed (bench/tests)."""
+        self._completed = [self._goal_id(kind, target) for kind, target in steps]
 
     def reset(self) -> None:
         """New mission: forget goal ids and history."""
@@ -96,11 +101,19 @@ class VlmSceneInterpreter:
         user = prompt.user
         output: Optional[VlmOutput] = None
         for _ in range(1 + self.config.max_retries):
-            reply = self.backend.generate(prompt.system, user, image)  # type: ignore[arg-type]
+            try:
+                reply = self.backend.generate(prompt.system, user, image)  # type: ignore[arg-type]
+            except BackendError as err:
+                # no retry: a timed-out backend would only time out again; fall back to the last valid plan
+                record.attempts.append(VlmReply(text="", model=self.backend.model, latency_s=err.latency_s))
+                record.errors.append(f"backend error: {err}")
+                break
             record.attempts.append(reply)
             try:
                 output = parse_vlm_output(reply.text)
                 self._check_ids(output, world)
+                output = self._merge_goto_before_observe(output, world)
+                self._check_steps(output, world)
                 break
             except VlmOutputError as err:
                 record.errors.append(str(err))
@@ -145,6 +158,50 @@ class VlmSceneInterpreter:
         for g in output.subgoals:
             if g.kind == "return" and home is not None and self._resolve(world, g.target) is not home:
                 raise VlmOutputError(f"'return' must target the home object '{home.object_id}'")
+
+    def _merge_goto_before_observe(self, output: VlmOutput, world: WorldMap) -> VlmOutput:
+        """Berra, 2026-12-21: observe already includes flying to the target, so a goto to the same
+        object right before an observe of it is dropped silently (kept in CallRecord.merged_steps)."""
+        kept = []
+        for i, g in enumerate(output.subgoals):
+            nxt = output.subgoals[i + 1] if i + 1 < len(output.subgoals) else None
+            if g.kind == "goto" and nxt is not None and nxt.kind == "observe":
+                a, b = self._resolve(world, g.target), self._resolve(world, nxt.target)
+                if a is not None and b is not None and a.object_id == b.object_id:
+                    if self.last_call is not None:
+                        self.last_call.merged_steps.append(f"goto {a.object_id}")
+                    continue
+            kept.append(g)
+        return output.model_copy(update={"subgoals": kept}) if len(kept) != len(output.subgoals) else output
+
+    def _check_steps(self, output: VlmOutput, world: WorldMap) -> None:
+        """Step guard (Berra, 2026-12-21): only the MissionTracker decides that a step is done."""
+        first = output.subgoals[0].kind if output.subgoals else None
+        allowed_first = {"transit": {"goto", "observe"}, "search": {"goto", "observe"}, "observe": {"observe", "goto"},
+                         "return": {"return"}, "done": {None}}[output.phase]
+        if first not in allowed_first:
+            raise VlmOutputError(
+                f"phase '{output.phase}' does not match the first remaining step '{first}'. "
+                "Do not skip steps: a step is finished only if it is listed under 'Completed steps'"
+            )
+        if output.phase == "done" and output.subgoals:
+            raise VlmOutputError("phase 'done' must have no remaining subgoals")
+        if self._last_plan is None:
+            return
+        given = set()
+        for g in output.subgoals:
+            obj = self._resolve(world, g.target)
+            if obj is not None:
+                given.add((g.kind, obj.object_id))
+        by_id = {gid: key for key, gid in self._goal_ids.items()}
+        dropped = [by_id[g.goal_id] for g in self._last_plan.subgoals
+                   if g.goal_id not in self._completed and by_id.get(g.goal_id) not in given]
+        if dropped:
+            names = ", ".join(f"{k} {t}" for k, t in dropped)
+            raise VlmOutputError(
+                f"you dropped step(s) that are not completed: {names}. "
+                "A step is finished only if it is listed under 'Completed steps'; keep it in subgoals"
+            )
 
     def _goal_id(self, kind: str, target_id: str) -> str:
         key = (kind, target_id)

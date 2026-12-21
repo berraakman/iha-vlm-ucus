@@ -1,0 +1,187 @@
+"""Fair model comparison on a fixed synthetic test set with automatic scoring.
+
+    python -m uavlm.language.bench --models qwen3.5:4b-q4_K_M qwen3.5:9b-q4_K_M gemma4:12b-it-q4_K_M --out data/bench/run1
+
+The set is deterministic (seeded), so every model sees exactly the same scenes.
+Results: <out>/<model>.jsonl (one line per scene) and <out>/summary.md.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import statistics
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Optional
+
+import numpy as np
+
+from uavlm.interfaces import WorldMap
+from uavlm.language.backends import OllamaBackend
+from uavlm.language.interpreter import InterpreterConfig, VlmSceneInterpreter
+from uavlm.language.smoke import iou
+from uavlm.perception.synthetic import DEFAULT_MISSION, Cloud, demo_world, make_state, render_view
+
+FULL_STEPS: list[tuple[str, str]] = [("observe", "depot"), ("goto", "bridge"), ("return", "home")]
+
+
+@dataclass(frozen=True)
+class BenchCase:
+    case_id: str
+    kind: str  # far | depot | cloud | bridge | home
+    north: float
+    east: float
+    heading_deg: float
+    completed: tuple[tuple[str, str], ...]
+    cloud: Optional[Cloud] = None
+
+
+def _place_in_view(rng: np.random.Generator, obj_ne: tuple[float, float]) -> tuple[float, float, float]:
+    """Camera pose so that the object lands inside the image (nadir camera, 100 m altitude)."""
+    psi = rng.uniform(0, 2 * math.pi)
+    f, r = rng.uniform(-40, 45), rng.uniform(-55, 55)  # object position in the camera frame (fwd, right) [m]
+    dn, de = f * math.cos(psi) - r * math.sin(psi), f * math.sin(psi) + r * math.cos(psi)
+    return obj_ne[0] - dn, obj_ne[1] - de, math.degrees(psi)
+
+
+def make_cases(world: WorldMap, seed: int = 2026) -> list[BenchCase]:
+    rng = np.random.default_rng(seed)
+    pos = {o.object_id: (o.position_ned[0], o.position_ned[1]) for o in world.objects}
+    cases: list[BenchCase] = []
+
+    def add(kind: str, n: float, e: float, hdg: float, completed: tuple[tuple[str, str], ...], cloud: Optional[Cloud] = None) -> None:
+        cases.append(BenchCase(f"{kind}-{sum(c.kind == kind for c in cases):02d}", kind, n, e, hdg, completed, cloud))
+
+    for _ in range(10):  # anywhere, no step done
+        add("far", rng.uniform(-300, 900), rng.uniform(-700, 600), rng.uniform(0, 360), ())
+    for _ in range(10):  # depot in view, nothing done yet
+        add("depot", *_place_in_view(rng, pos["depot"]), ())
+    for _ in range(8):  # depot in view but under a cloud
+        n, e, h = _place_in_view(rng, pos["depot"])
+        add("cloud", n, e, h, (), Cloud(pos["depot"][0], pos["depot"][1], rng.uniform(60, 90)))
+    for _ in range(8):  # depot observed, bridge in view
+        add("bridge", *_place_in_view(rng, pos["bridge"]), (FULL_STEPS[0],))
+    for _ in range(4):  # only return left, home in view
+        add("home", *_place_in_view(rng, pos["home"]), tuple(FULL_STEPS[:2]))
+    return cases
+
+
+@dataclass
+class CaseResult:
+    model: str
+    case_id: str
+    kind: str
+    valid: bool
+    tries: int
+    latency_s: float
+    out_tokens: int
+    steps_ok: bool
+    steps: list[str]
+    expected_steps: list[str]
+    false_visible: list[str] = field(default_factory=list)  # said visible, but not in the image
+    missed_visible: list[str] = field(default_factory=list)  # in the image and clear, not said visible
+    occluded_ok: Optional[bool] = None  # cloud cases: depot reported occluded / not visible
+    ious: dict[str, float] = field(default_factory=dict)
+    errors: list[str] = field(default_factory=list)
+
+
+def run_case(interp: VlmSceneInterpreter, case: BenchCase, world: WorldMap) -> CaseResult:
+    state = make_state(case.north, case.east, case.heading_deg)
+    view = render_view(world, state, cloud=case.cloud, seed=hash(case.case_id) % 1000, frame_id=f"cam-{case.case_id}")
+    interp.reset()
+    interp.mark_completed_steps(case.completed)
+    plan = interp.interpret(DEFAULT_MISSION, view.camera, view.state, world)
+    rec = interp.last_call
+    assert rec is not None
+    by_id = {gid: key for key, gid in interp._goal_ids.items()}  # noqa: SLF001 (bench needs the mapping)
+    steps = [f"{by_id[g.goal_id][0]} {by_id[g.goal_id][1]}" for g in plan.subgoals]
+    expected = [f"{k} {t}" for k, t in FULL_STEPS if (k, t) not in case.completed]
+
+    clear = {oid for oid, vf in view.visible_fraction.items() if vf >= 0.5}
+    in_image = set(view.gt_boxes)
+    said = {c.subject: c for c in plan.claims}
+    res = CaseResult(
+        model=interp.backend.model, case_id=case.case_id, kind=case.kind, valid=not rec.stale, tries=len(rec.attempts),
+        latency_s=plan.latency_s, out_tokens=sum(a.completion_tokens or 0 for a in rec.attempts),
+        steps_ok=(steps == expected), steps=steps, expected_steps=expected, errors=rec.errors,
+    )
+    for oid, c in said.items():
+        if c.relation == "visible" and oid not in in_image:
+            res.false_visible.append(oid)
+        if c.relation == "visible" and oid in in_image and c.claim_id in rec.claim_bboxes:
+            res.ious[oid] = round(iou(rec.claim_bboxes[c.claim_id], view.gt_boxes[oid]), 3)
+    for oid in clear:
+        if oid != "tower" or oid in said:  # tower is not a mission target; only judge it if mentioned
+            if said.get(oid) is None or said[oid].relation != "visible":
+                res.missed_visible.append(oid)
+    if case.kind == "cloud":
+        res.occluded_ok = "depot" in said and said["depot"].relation in ("occluded", "not_visible")
+    return res
+
+
+def summarize(results: list[CaseResult]) -> dict[str, object]:
+    n = len(results)
+    lat = sorted(r.latency_s for r in results)
+    ious = [v for r in results for v in r.ious.values()]
+    cloud = [r for r in results if r.occluded_ok is not None]
+    return {
+        "n": n,
+        "valid_first_try": sum(r.valid and r.tries == 1 for r in results) / n,
+        "stale": sum(not r.valid for r in results) / n,
+        "steps_correct": sum(r.steps_ok for r in results) / n,
+        "false_visible_per_scene": sum(len(r.false_visible) for r in results) / n,
+        "missed_visible_per_scene": sum(len(r.missed_visible) for r in results) / n,
+        "occlusion_recognised": (sum(bool(r.occluded_ok) for r in cloud) / len(cloud)) if cloud else None,
+        "iou_mean": statistics.mean(ious) if ious else None,
+        "latency_p50_s": statistics.median(lat),
+        "latency_p95_s": lat[min(n - 1, math.ceil(0.95 * n) - 1)],
+        "out_tokens_mean": statistics.mean(r.out_tokens for r in results),
+    }
+
+
+def fmt(v: object) -> str:
+    if v is None:
+        return "–"
+    if isinstance(v, float):
+        return f"{v:.2f}"
+    return str(v)
+
+
+def main(argv: Optional[list[str]] = None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--models", nargs="+", required=True)
+    ap.add_argument("--out", default=f"data/bench/run-{time.strftime('%Y%m%d-%H%M%S')}")
+    ap.add_argument("--limit", type=int, default=None, help="only the first N cases (quick check)")
+    args = ap.parse_args(argv)
+
+    world = demo_world()
+    cases = make_cases(world)[: args.limit]
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    summaries: dict[str, dict[str, object]] = {}
+    for model in args.models:
+        interp = VlmSceneInterpreter(OllamaBackend(model), InterpreterConfig())
+        interp.interpret(DEFAULT_MISSION, None, make_state(0, 0, 0), world)  # warm-up: load the model, not scored
+        results: list[CaseResult] = []
+        with (out / f"{model.replace(':', '_')}.jsonl").open("w", encoding="utf-8") as fh:
+            for i, case in enumerate(cases, 1):
+                r = run_case(interp, case, world)
+                results.append(r)
+                fh.write(json.dumps(asdict(r), ensure_ascii=False) + "\n")
+                fh.flush()
+                print(f"[{model}] {i}/{len(cases)} {case.case_id:10s} steps_ok={r.steps_ok} fv={r.false_visible} "
+                      f"miss={r.missed_visible} iou={r.ious} {r.latency_s:.1f}s", flush=True)
+        summaries[model] = summarize(results)
+
+    keys = list(next(iter(summaries.values())).keys())
+    lines = ["| metric | " + " | ".join(summaries) + " |", "|---|" + "---|" * len(summaries)]
+    lines += [f"| {k} | " + " | ".join(fmt(s[k]) for s in summaries.values()) + " |" for k in keys]
+    table = "\n".join(lines)
+    (out / "summary.md").write_text(table + "\n", encoding="utf-8")
+    print("\n" + table)
+
+
+if __name__ == "__main__":
+    main()
