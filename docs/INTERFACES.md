@@ -3,7 +3,8 @@
 Modüller **yalnızca** bu mesajlarla konuşur. İsimler, alanlar ve birimler birebir kullanılır.
 Değişiklik sadece `interface/<konu>` branch'inde, üç onayla yapılır. Yeni alan varsayılan değerli eklenir. Alan silmek veya anlamını değiştirmek yasak.
 
-Aşama 0'da bu doküman `src/uavlm/interfaces/messages.py` ve `modules.py` olarak koda dökülür.
+Kodu: `src/uavlm/interfaces/messages.py` ve `modules.py` (main'de hazır). Kod ile bu doküman çelişirse **kod esas alınır**.
+Kullanım: `from uavlm.interfaces import VehicleState, SubGoal, Controller`
 
 ## Kurallar
 - Koordinat: yerel **NED**, metre. `Vec3 = (north, east, down)`, irtifa = −down. Açılar radyan.
@@ -75,9 +76,18 @@ class CommandMode(Enum): NOMINAL | FALLBACK
 class AuthorizedCommand: header: Header; command: ControlCommand; mode: CommandMode; source_seq_id: str | None; reason: str
 ```
 
-Uçak sınırları (`configs/platform.yaml` → `PlatformLimits`, Dilara):
-`v_min_mps, v_max_mps, v_cruise_mps, bank_max_rad, climb_angle_max_rad, descent_angle_max_rad, mass_kg, battery_wh, cruise_power_w`,
-`min_turn_radius_m(v) = v² / (g·tan(bank_max))`.
+Ortak kurulum tipleri (değerleri Dilara'nın YAML dosyalarından gelir, YAML yükleyicileri de Dilara'nın işidir):
+
+```python
+class PlatformLimits:    name: str; v_min_mps; v_max_mps; v_cruise_mps; bank_max_rad; climb_angle_max_rad
+                         descent_angle_max_rad; mass_kg; battery_wh; cruise_power_w
+                         min_turn_radius_m(v) = v² / (g·tan(bank_max))
+class Scenario:          scenario_id: str; world: WorldMap; mission: MissionCommand
+                         initial_position_ned: Vec3; initial_heading_rad; initial_airspeed_mps
+                         wind_ned: Vec3 = (0,0,0); gust_std_mps = 0; sensor_delay_s = 0
+                         mass_scale = 1.0; drag_scale = 1.0   # model belirsizliği
+                         duration_s = 300; seed = 0
+```
 
 ## Modül imzaları (`modules.py`, `typing.Protocol`)
 

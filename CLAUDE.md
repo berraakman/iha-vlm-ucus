@@ -43,8 +43,8 @@ Rol dokümanını oku, sonra `docs/ARCHITECTURE.md` ve `docs/INTERFACES.md`'yi o
 7. Model ağırlıkları, log, veri, PDF ve görsel commit edilmez (`.gitignore`).
 8. Kapsam: kullanıcı istemeden büyük iskelet veya fazladan dosya üretme. Önce kısa plan sun, onay al.
 
-## Durum (başlangıç)
-- Repo şu an sadece doküman içeriyor. Henüz kod yok.
-- **İlk ortak iş (Aşama 0):** `interface/initial` branch'inde `docs/INTERFACES.md`'den `src/uavlm/interfaces/` paketi
-  (`messages.py`, `modules.py`) ve `pyproject.toml` üretilir, üç kişi onaylayınca `main`'e girer.
-  Bu olana kadar herkes kendi branch'inde, sözleşmedeki isimlerle sahte veri kullanarak çalışabilir.
+## Durum
+- Arayüz kodu `main`'de hazır: `src/uavlm/interfaces/` (`messages.py`, `modules.py`). `from uavlm.interfaces import ...` ile kullan.
+- Kurulum: `python3 -m venv .venv && source .venv/bin/activate && pip install --upgrade pip && pip install -e ".[dev]"`
+- Kendi paketini (`src/uavlm/<paket>/`) kendin oluşturursun. Sınıfların `modules.py`'deki protokolleri sağlamalı.
+  Kendi testlerini `tests/<alanın>/` altına yaz. Diğer modüller yokken sözleşmeye uyan sahte veri kullan.
