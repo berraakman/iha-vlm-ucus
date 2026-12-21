@@ -83,7 +83,7 @@ class CaseResult:
     expected_steps: list[str]
     false_visible: list[str] = field(default_factory=list)  # said visible, but not in the image
     missed_visible: list[str] = field(default_factory=list)  # in the image and clear, not said visible
-    occluded_ok: Optional[bool] = None  # cloud cases: depot reported occluded / not visible
+    occluded_ok: Optional[bool] = None  # cloud cases: occluded / not_visible, or visible with a correct box (IoU >= 0.5)
     ious: dict[str, float] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
 
@@ -119,7 +119,9 @@ def run_case(interp: VlmSceneInterpreter, case: BenchCase, world: WorldMap) -> C
             if said.get(oid) is None or said[oid].relation != "visible":
                 res.missed_visible.append(oid)
     if case.kind == "cloud":
-        res.occluded_ok = "depot" in said and said["depot"].relation in ("occluded", "not_visible")
+        # Berra, 2026-12-21: seeing the depot through the cloud with a correct box is also right
+        res.occluded_ok = "depot" in said and (said["depot"].relation in ("occluded", "not_visible")
+                                               or res.ious.get("depot", 0.0) >= 0.5)
     return res
 
 

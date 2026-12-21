@@ -209,3 +209,27 @@ def test_v2_map_lines_carry_looks_and_pixel_rule() -> None:
     assert '- home ("iniş bölgesi", home; looks like: grey square pad with a white H)' in p.user
     assert '- tower ("kule", tower)' in p.user  # no_fly is not an appearance tag
     assert "ONLY from what you see in the image pixels" in p.system and "$" not in p.user
+
+
+def test_goto_right_before_return_home_is_merged() -> None:
+    interp, _ = make([answer([("goto", "home"), ("return", "home")], phase="return")])
+    plan = run(interp)
+    rec = interp.last_call
+    assert rec is not None and rec.merged_steps == ["goto home"] and len(rec.attempts) == 1
+    assert [g.kind.value for g in plan.subgoals] == ["return"]
+
+
+def test_phase_is_fixed_when_only_return_is_left() -> None:
+    interp, _ = make([answer([("return", "home")], phase="transit")])
+    interp.mark_completed_steps([("observe", "depot"), ("goto", "bridge")])
+    plan = run(interp)
+    rec = interp.last_call
+    assert rec is not None and len(rec.attempts) == 1 and rec.fixed_phase == "transit -> return"
+    assert plan.phase == "return"
+
+
+def test_v3_keeps_observe_verb_rule() -> None:
+    v = scene("start")
+    p = build_prompt("scene_v3", DEFAULT_MISSION, v.camera, v.state, demo_world())
+    assert "never turn an observe step into goto" in p.system
+    assert "ONLY from what you see in the image pixels" in p.system and "looks like" in p.user

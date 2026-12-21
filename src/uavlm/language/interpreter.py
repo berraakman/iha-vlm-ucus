@@ -40,7 +40,7 @@ STALE_NOTE = "eskimiş plan: model geçerli çıktı üretemedi"
 
 @dataclass(frozen=True)
 class InterpreterConfig:
-    prompt_name: str = "scene_v2"
+    prompt_name: str = "scene_v3"
     max_retries: int = 1
     accept_radius_m: float = 40.0
     observe_duration_s: float = 4.0
@@ -57,7 +57,8 @@ class CallRecord:
     errors: list[str] = field(default_factory=list)
     output: Optional[VlmOutput] = None
     stale: bool = False
-    merged_steps: list[str] = field(default_factory=list)  # goto steps folded into the following observe
+    merged_steps: list[str] = field(default_factory=list)  # goto steps folded into the following observe/return
+    fixed_phase: Optional[str] = None  # e.g. "transit -> return" when only the return step was left
     claim_bboxes: dict[str, tuple[float, float, float, float]] = field(default_factory=dict)  # claim_id -> pixel bbox in the camera image (until interface/claim-bbox)
 
 
@@ -112,7 +113,8 @@ class VlmSceneInterpreter:
             try:
                 output = parse_vlm_output(reply.text)
                 self._check_ids(output, world)
-                output = self._merge_goto_before_observe(output, world)
+                output = self._merge_redundant_goto(output, world)
+                output = self._fix_return_phase(output)
                 self._check_steps(output, world)
                 break
             except VlmOutputError as err:
@@ -159,13 +161,13 @@ class VlmSceneInterpreter:
             if g.kind == "return" and home is not None and self._resolve(world, g.target) is not home:
                 raise VlmOutputError(f"'return' must target the home object '{home.object_id}'")
 
-    def _merge_goto_before_observe(self, output: VlmOutput, world: WorldMap) -> VlmOutput:
-        """Berra, 2026-12-21: observe already includes flying to the target, so a goto to the same
-        object right before an observe of it is dropped silently (kept in CallRecord.merged_steps)."""
+    def _merge_redundant_goto(self, output: VlmOutput, world: WorldMap) -> VlmOutput:
+        """Berra, 2026-12-21: observe and return already include flying to the target, so a goto to the
+        same object right before an observe/return of it is dropped silently (kept in CallRecord.merged_steps)."""
         kept = []
         for i, g in enumerate(output.subgoals):
             nxt = output.subgoals[i + 1] if i + 1 < len(output.subgoals) else None
-            if g.kind == "goto" and nxt is not None and nxt.kind == "observe":
+            if g.kind == "goto" and nxt is not None and nxt.kind in ("observe", "return"):
                 a, b = self._resolve(world, g.target), self._resolve(world, nxt.target)
                 if a is not None and b is not None and a.object_id == b.object_id:
                     if self.last_call is not None:
@@ -173,6 +175,17 @@ class VlmSceneInterpreter:
                     continue
             kept.append(g)
         return output.model_copy(update={"subgoals": kept}) if len(kept) != len(output.subgoals) else output
+
+    def _fix_return_phase(self, output: VlmOutput) -> VlmOutput:
+        """Berra, 2026-12-21: if only 'return' is left, the phase can only be 'return'; fix it instead of re-asking.
+        Only when some step is really completed: with nothing done, a lone 'return' means the model skipped steps
+        (Qwen 9B failure) and must stay an error."""
+        if (self._completed and [g.kind for g in output.subgoals] == ["return"]
+                and output.phase in ("transit", "search", "observe")):
+            if self.last_call is not None:
+                self.last_call.fixed_phase = f"{output.phase} -> return"
+            return output.model_copy(update={"phase": "return"})
+        return output
 
     def _check_steps(self, output: VlmOutput, world: WorldMap) -> None:
         """Step guard (Berra, 2026-12-21): only the MissionTracker decides that a step is done."""
