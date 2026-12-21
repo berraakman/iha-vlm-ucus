@@ -46,7 +46,9 @@ Rol dokümanını oku, sonra `docs/ARCHITECTURE.md` ve `docs/INTERFACES.md`'yi o
 ## Durum
 - Arayüz kodu `main`'de hazır: `src/uavlm/interfaces/` (`messages.py`, `modules.py`). `from uavlm.interfaces import ...` ile kullan.
 - Kurulum: `python3 -m venv .venv && source .venv/bin/activate && pip install --upgrade pip && pip install -e ".[dev]"`
-- Görev ekranı (UI) tasarımı `ui/index.html`'de hazır, şimdilik sahte veriyle çalışıyor. Hangi panelin hangi mesajı okuduğu ve gerçek veriye bağlama planı: `docs/UI.md`.
+- Görev ekranı (UI) `ui/` altında: React 19 + TypeScript + Vite (`cd ui && npm install && npm run dev`), şimdilik sahte veriyle çalışıyor. Hangi panelin hangi mesajı okuduğu ve gerçek veriye bağlama planı: `docs/UI.md`.
   Senin modülünün çıktısı ekranda görünüyorsa (tabloya bak) alan isimlerini bozma; ekran bu isimlerle okuyacak.
+  `messages.py` değişirse TypeScript karşılığı `ui/src/types/interfaces.ts` de aynı `interface/*` PR'ında güncellenir.
+- Teknoloji: Python 3.10+ (modüller), React + TypeScript + Vite (ekran), ileride FastAPI + WebSocket (canlı veri).
 - Kendi paketini (`src/uavlm/<paket>/`) kendin oluşturursun. Sınıfların `modules.py`'deki protokolleri sağlamalı.
   Kendi testlerini `tests/<alanın>/` altına yaz. Diğer modüller yokken sözleşmeye uyan sahte veri kullan.

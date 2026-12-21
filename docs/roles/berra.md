@@ -12,7 +12,7 @@ Doğal dil görevini ve kamera görüntüsünü anlayıp alt hedeflere ve kontro
 | CoverageProjector | Kamera görüntüsünü yere izdüşür: görülen alan poligonu, görünen nesneler, görünür oran |
 | ClaimGrounder | 5 durum: SUPPORTED / CONTRADICTED / UNKNOWN / CONFLICT / STALE. Kanıt yaşı, kalibre güven, gerekçe |
 | VLM profilleri | P0 senkron, P1 asenkron, P3 koşullu çağrı (P2 öğrenci opsiyonel). Gecikme/doğruluk ölçümü |
-| Görev ekranı (`ui/`) | Tasarım hazır (`ui/index.html`, sahte veri). Önce kayıttan oynatma (`trace.jsonl`), sonra FastAPI + WebSocket ile canlı. Ayrıntı: `docs/UI.md` |
+| Görev ekranı (`ui/`) | React + TypeScript + Vite ile hazır, sahte veriyle çalışıyor. Önce kayıttan oynatma (`trace.jsonl`), sonra FastAPI + WebSocket ile canlı. Ayrıntı: `docs/UI.md` |
 | XAI (`uavlm.xai`) | `parent_ids` zinciriyle karar izi. Karşı-olgusal: tek iddiayı kaldır, karar değişiyor mu? |
 
 ## Girdilerin

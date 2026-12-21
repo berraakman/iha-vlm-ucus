@@ -1,14 +1,33 @@
 # Görev ekranı (UI)
 
-Sahibi: **Berra** · Klasör: `ui/` · Durum: **tasarım, sahte veriyle çalışıyor**
+Sahibi: **Berra** · Klasör: `ui/` · Teknoloji: **React 19 + TypeScript + Vite** (canlı veri için ileride FastAPI + WebSocket) · Durum: **sahte veriyle çalışıyor**
 
 Kullanıcı görevi düz yazıyla verir, uçağın ne yaptığını, neye karar verdiğini ve neden verdiğini canlı izler.
 Hem demo videosu hem XAI bölümü bu ekranla anlatılacak.
 
 ## Nasıl açılır?
-`ui/index.html` dosyasını tarayıcıda aç. Kurulum gerekmez.
+Node.js 20+ gerekir.
+```bash
+cd ui
+npm install
+npm run dev        # http://localhost:5173
+npm run build      # tip kontrolü + üretim derlemesi
+```
 İçinde küçük bir **sahte simülasyon** var (VLM, doğrulama, aday rotalar, uçuş taklit ediliyor). Görev ~2,5 dakikada biter.
-Test kısayolları (adres sonuna eklenir): `#ff=60` 60 s ileri sarar, `#cloud` bulut açar, `#wrong` yanlış iddia ekler, `#tab=vlm` sekme seçer.
+Test kısayolları (adres sonuna eklenir): `#ff=60` 60 s ileri sarar, `#cloud` bulut açar, `#wrong` yanlış iddia ekler, `#nogrounding` doğrulamayı kapatır, `#tab=vlm` / `#tab=log` sekme seçer.
+
+## Kod düzeni
+```
+ui/src/
+├─ types/interfaces.ts   src/uavlm/interfaces/messages.py'nin TypeScript karşılığı (alan adları birebir, snake_case)
+├─ data/view.ts          ViewFrame: ekranın bir anda çizdiği her şey. Bileşenler sadece bunu okur
+├─ data/world.ts         demo harita + durum renkleri/metinleri
+├─ data/mockSim.ts       sahte simülasyon (ViewFrame üretir). Gerçek veri gelince yerini replay/WebSocket kaynağı alır
+├─ components/           TopBar (görev + test koşulları), MapView (SVG), CameraView (canvas),
+│                        SidePanels (Görev adımları, Şu an, Gördükleri), DetailTabs, Stats
+└─ App.tsx               durum, animasyon döngüsü, geri sarma
+```
+Kural: `messages.py` değişirse `types/interfaces.ts` aynı `interface/*` PR'ında güncellenir.
 
 ## Ekranda ne var, verisi nereden gelecek?
 Ekran sadece `src/uavlm/interfaces/` mesajlarını okur. Yeni bir veri tipi icat etmez.
@@ -39,7 +58,8 @@ Sahte simülasyondaki "gözlem süresi" ve "ilerleme" gerçek veride `Evaluation
    `{"type": "VehicleState", "msg": <dataclasses.asdict(...)>}`. Ekran bu dosyayı açıp oynatır.
    Bu kayıt zaten deney metrikleri ve XAI için gerekiyor, ekran ayrıca bir şey istemiyor.
    Format ilk kullanıldığında `interface/trace-log` branch'inde `docs/INTERFACES.md`'ye eklenir (3 onay).
-2. **Canlı (Aşama 4–5):** FastAPI + WebSocket aynı JSON satırlarını canlı yayınlar.
+   Ekranda yeni bir `data/replaySource.ts` bu satırları `ViewFrame`'e çevirir; bileşenler değişmez.
+2. **Canlı (Aşama 4–5):** FastAPI + WebSocket aynı JSON satırlarını canlı yayınlar (`data/wsSource.ts`).
    Test koşulları paneli senaryo parametrelerini değiştirip yeni koşu başlatır.
 3. Sahte simülasyon kodu kaldırılır. Ekranın görünümü değişmez.
 
