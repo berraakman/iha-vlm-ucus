@@ -59,7 +59,7 @@ Sahte simülasyondaki "gözlem süresi" ve "ilerleme" gerçek veride `Evaluation
    Bu kayıt zaten deney metrikleri ve XAI için gerekiyor, ekran ayrıca bir şey istemiyor.
    Format ilk kullanıldığında `interface/trace-log` branch'inde `docs/INTERFACES.md`'ye eklenir (3 onay).
    Ekranda yeni bir `data/replaySource.ts` bu satırları `ViewFrame`'e çevirir; bileşenler değişmez.
-2. **Canlı (Aşama 4–5):** FastAPI + WebSocket aynı JSON satırlarını canlı yayınlar (`data/wsSource.ts`).
+2. **Canlı (Aşama 4–5):** FastAPI + WebSocket aynı JSON satırlarını canlı yayınlar (`data/wsSource.ts`, Python tarafı `requirements/server.txt`).
    Test koşulları paneli senaryo parametrelerini değiştirip yeni koşu başlatır.
 3. Sahte simülasyon kodu kaldırılır. Ekranın görünümü değişmez.
 

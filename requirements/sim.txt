@@ -1,0 +1,10 @@
+# Dilara Cömert: simulation, state estimation, runtime, experiments
+-r base.txt
+scipy>=1.11
+jsbsim>=1.2
+pymavlink>=2.4  # ArduPilot SITL link
+filterpy>=1.4.5  # EKF helpers
+opencv-python-headless>=4.9  # camera frames
+matplotlib>=3.8
+pandas>=2.1
+# Gazebo and ArduPilot SITL are system installs, not pip packages.

@@ -1,0 +1,5 @@
+# Shared base for everyone. Run pip from the repo root: pip install -r requirements/<file>.txt
+-e .
+numpy>=1.26
+pyyaml>=6.0
+pytest>=8.0,<9  # pytest 9.x crashes on Python 3.10.0

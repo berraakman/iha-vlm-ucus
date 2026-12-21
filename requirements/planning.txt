@@ -1,0 +1,10 @@
+# Recep Kaan Karaman: candidate generation, evaluation, selection, NMPC, RL
+-r base.txt
+scipy>=1.11
+casadi>=3.6
+torch>=2.4
+gymnasium>=1.0
+stable-baselines3>=2.4
+sb3-contrib>=2.4  # RecurrentPPO
+# acados (NMPC solver) is not on PyPI: build it from https://github.com/acados/acados,
+# then pip install -e <acados>/interfaces/acados_template

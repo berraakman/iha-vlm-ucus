@@ -24,6 +24,8 @@ Doğal dil görevli sabit kanatlı İHA için görsel-dil destekli otonom uçuş
 git clone https://github.com/berraakman/iha-vlm-ucus.git
 cd iha-vlm-ucus
 git checkout feature/<kendi-branch'in>
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements/<planning|vlm|sim|all>.txt   # rolüne göre
 ```
 Claude ile çalışıyorsan: Claude'u repo klasöründe aç, plan PDF'ini ver ve
 "CLAUDE.md ve rol dokümanımı oku, Aşama 0'dan başlayalım" de.
