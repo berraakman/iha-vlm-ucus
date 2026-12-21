@@ -72,6 +72,8 @@ main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 420px;gap:14px;padd
 .steps li.active .num{border-color:var(--accent);background:var(--accent);color:#fff}
 .steps li.done .num{border-color:var(--ok);background:var(--ok);color:#fff}
 .steps li.done .t{color:var(--ink3)}
+.steps li.skipped .num{border-color:var(--warn);background:var(--warn);color:#fff}
+.steps li.skipped .s{color:var(--warn)}
 .steps .t{font-size:14.5px}
 .steps .s{font-size:12.5px;color:var(--ink3)}
 .bar{height:4px;background:#ecebe6;border-radius:4px;margin-top:5px;overflow:hidden;width:160px}

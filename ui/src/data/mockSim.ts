@@ -19,6 +19,9 @@ const CAND_SPECS = [
 const GEN = ["dubins3d", "dubins3d", "dubins3d", "rrt_star", "rrt_star", "opt"];
 const CONF_SCALE: Record<ClaimStatus, number> = { supported: 1, contradicted: 0.06, unknown: 0.43, conflict: 0.49, stale: 0.3 };
 const STALE_AFTER_S = 0.8;
+const OBSERVE_GIVE_UP_S = 40; // skip an observe goal after this long near the target without a clear view
+const NEAR_TARGET_M = 200;
+const MAX_FLIGHT_S = 400;
 
 type Spec = (typeof CAND_SPECS)[number];
 interface Pose extends NE { psi: number; alt: number; t: number }
@@ -64,13 +67,20 @@ export class MockSim {
   private lastPlan = -9;
   private lastSnap = -9;
   private goalKey: string | null = null;
+  private nearTargetS = 0;
   private chain: Record<string, string> = {};
   private unknownMission = false;
   events: LogEvent[] = [];
   snaps: ViewFrame[] = [];
   done = false;
+  timedOut = false;
 
-  constructor(private mission: string, private cond: TestConditions) {
+  private readonly mission: string;
+  private cond: TestConditions;
+
+  constructor(mission: string, cond: TestConditions) {
+    this.mission = mission;
+    this.cond = cond;
     this.parseMission();
     this.log("sys", "Simülasyon başladı · senaryo: demo · harita: 4 nesne");
     this.log("sys", `Görev: “${mission}”`);
@@ -344,13 +354,21 @@ export class MockSim {
       if (dist(o, fp) <= fp.R && this.visFrac(fp) >= 0.35) this.observed += 0.1;
       reached = this.observed >= 4;
     } else reached = dist(this.pose(), o) < 45;
-    if (!reached) return;
-    g.status = "done";
-    this.log("ok", `Alt hedef ${g.id} tamamlandı (${g.kind === "observe" ? "4 s gözlem" : "hedefe ulaşıldı"})`);
+    if (dist(this.pose(), o) < NEAR_TARGET_M) this.nearTargetS += 0.1;
+    const giveUp = !reached && g.kind === "observe" && this.nearTargetS > OBSERVE_GIVE_UP_S;
+    if (!reached && !giveUp) return;
+    if (reached) {
+      g.status = "done";
+      this.log("ok", `Alt hedef ${g.id} tamamlandı (${g.kind === "observe" ? "4 s gözlem" : "hedefe ulaşıldı"})`);
+    } else {
+      g.status = "skipped";
+      this.log("warn", `Alt hedef ${g.id} atlandı: ${shortName(g.target)} yakınında ${OBSERVE_GIVE_UP_S} s dönüldü, net görülemedi`);
+    }
     this.observed = 0;
+    this.nearTargetS = 0;
     const next = this.goals.find((x) => x.status === "pending");
     if (next) { next.status = "active"; this.lastPlan = -9; this.lastSem = -9; }
-    else { this.done = true; this.log("ok", `Görev tamamlandı · ${this.t.toFixed(1)} s · ${this.energy.toFixed(1)} Wh · bekleme ${this.fallbacks} adım`); }
+    else { this.done = true; this.log("ok", `Görev bitti · ${this.t.toFixed(1)} s · ${this.energy.toFixed(1)} Wh · bekleme ${this.fallbacks} adım`); }
   }
 
   /** Advance 0.1 s of sim time. Rates: camera 2 Hz, VLM + grounding 1 Hz, planning 1 Hz, control 10 Hz. */
@@ -366,7 +384,7 @@ export class MockSim {
     this.t += dt;
     if (Math.round(this.t * 10) % 2 === 0) this.trail.push({ n: this.n, e: this.e });
     if (this.t - this.lastSnap >= 0.5) { this.snaps.push(this.frame()); this.lastSnap = this.t; }
-    if (this.t > 400 && !this.done) { this.done = true; this.log("warn", "Süre doldu (400 s)"); }
+    if (this.t > MAX_FLIGHT_S && !this.done) { this.done = true; this.timedOut = true; this.log("warn", `Süre doldu (${MAX_FLIGHT_S} s)`); }
   }
 
   frame(): ViewFrame {
@@ -374,7 +392,7 @@ export class MockSim {
       t: this.t, n: this.n, e: this.e, psi: this.psi, phi: this.phi, V: this.V, alt: this.alt, energy: this.energy,
       trail: this.trail.slice(), goals: this.goals.map((g) => ({ ...g })), claims: this.claims, grounded: this.grounded,
       cands: this.cands, evals: this.evals, sel: this.sel, cf: this.cf, cam: this.cam, vlm: this.vlm, mode: this.mode,
-      fallbacks: this.fallbacks, observed: this.observed, chain: { ...this.chain }, events: this.events.slice(), done: this.done,
+      fallbacks: this.fallbacks, observed: this.observed, chain: { ...this.chain }, events: this.events.slice(), done: this.done, timedOut: this.timedOut,
     };
   }
 }

@@ -3,7 +3,7 @@ import { D2R, RIVER, STATUS, TREES, WORLD, dist, obj } from "../data/world";
 
 // map: north up, east right -> svg x = east, y = -north
 const path = (pts: NE[]): string => pts.map((p, i) => `${i ? "L" : "M"}${p.e.toFixed(1)} ${(-p.n).toFixed(1)}`).join(" ");
-const C = { accent: "#284b7a", gray: "#a3a6aa", bad: "#b8402f", ok: "#2f7d4a", ink: "#1f2328", text: "#3d4148", mute: "#5b5f66" };
+const C = { accent: "#284b7a", gray: "#a3a6aa", bad: "#b8402f", ok: "#2f7d4a", warn: "#a8661a", ink: "#1f2328", text: "#3d4148", mute: "#5b5f66" };
 
 export function MapView({ v, cond }: { v: ViewFrame; cond: TestConditions }) {
   const depot = obj("depot");
@@ -59,11 +59,11 @@ export function MapView({ v, cond }: { v: ViewFrame; cond: TestConditions }) {
         {sel && <path d={path(sel.pts)} stroke={C.accent} strokeWidth={7} fill="none" strokeLinecap="round" />}
         {v.goals.map((g, i) => {
           const o = obj(g.target);
-          const col = g.status === "done" ? C.ok : g.status === "active" ? C.accent : C.gray;
+          const col = g.status === "done" ? C.ok : g.status === "active" ? C.accent : g.status === "skipped" ? C.warn : C.gray;
           return (
             <g key={g.id}>
               <circle cx={o.e - 46} cy={-o.n - 44} r={16} fill={col} />
-              <text x={o.e - 46} y={-o.n - 38} textAnchor="middle" fill="#fff" fontSize={18} fontWeight={700}>{g.status === "done" ? "✓" : i + 1}</text>
+              <text x={o.e - 46} y={-o.n - 38} textAnchor="middle" fill="#fff" fontSize={18} fontWeight={700}>{g.status === "done" ? "✓" : g.status === "skipped" ? "!" : i + 1}</text>
             </g>
           );
         })}

@@ -18,7 +18,7 @@ export interface MapObject extends NE {
   r: number;
 }
 
-export type GoalStatus = "pending" | "active" | "done";
+export type GoalStatus = "pending" | "active" | "done" | "skipped";
 
 export interface GoalView {
   id: string;
@@ -122,6 +122,7 @@ export interface ViewFrame {
   chain: Record<string, string>;
   events: LogEvent[];
   done: boolean;
+  timedOut: boolean;
 }
 
 export interface TestConditions {

@@ -19,11 +19,12 @@ export function Steps({ v }: { v: ViewFrame }) {
         {!v.goals.length && <li className="empty">Görev metninde haritada bilinen bir yer bulunamadı.</li>}
         {v.goals.map((g, i) => (
           <li key={g.id} className={g.status}>
-            <span className="num">{g.status === "done" ? "✓" : i + 1}</span>
+            <span className="num">{g.status === "done" ? "✓" : g.status === "skipped" ? "!" : i + 1}</span>
             <div>
               <div className="t">{stepText(g)}</div>
               <div className="s">
                 {g.status === "done" && "Tamamlandı"}
+                {g.status === "skipped" && "Görülemedi, atlandı"}
                 {g.status === "pending" && "Sırada"}
                 {g.status === "active" && (g.kind === "observe" && v.observed > 0 ? (
                   <>
@@ -43,14 +44,20 @@ export function Steps({ v }: { v: ViewFrame }) {
 export function NowPanel({ v, cond, live }: { v: ViewFrame; cond: TestConditions; live: boolean }) {
   const g = v.goals.find((x) => x.status === "active");
   let body: React.ReactNode;
-  if (v.done && live) {
+  const skipped = v.goals.filter((x) => x.status === "skipped");
+  if (v.done && live && v.timedOut) {
+    body = <><p className="now">Süre doldu</p><p className="why">Görev {v.t.toFixed(0)} saniyede bitirilemedi. Kayıt sekmesinden nedenine bakabilirsin.</p></>;
+  } else if (v.done && live) {
     body = (
       <>
-        <p className="now">Görev tamamlandı</p>
+        <p className="now">{skipped.length ? "Görev kısmen tamamlandı" : "Görev tamamlandı"}</p>
         <p className="why">
           {v.t.toFixed(0)} saniye uçuldu, {v.energy.toFixed(1)} Wh enerji harcandı
           {v.fallbacks ? `, ${v.fallbacks} adım bekleme moduna geçildi.` : ", hiç bekleme moduna geçilmedi."}
         </p>
+        {skipped.length > 0 && (
+          <div className="note warn">{skipped.map((x) => shortName(x.target)).join(", ")} net görülemediği için atlandı (bulut veya yanlış iddia olabilir).</div>
+        )}
       </>
     );
   } else if (!v.vlm) {
