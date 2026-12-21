@@ -110,13 +110,16 @@ def main(argv: Optional[list[str]] = None) -> None:
         for c in (out.claims if out else []):
             oid = next((o.object_id for o in world.objects if c.object in (o.object_id, o.name)), None)
             score = ""
-            if oid in view.gt_boxes:
+            vf = view.visible_fraction.get(oid, 0.0) if oid else 0.0
+            if oid in view.gt_boxes and vf < 0.5:
+                score = f" · gerçekte sadece %{vf * 100:.0f}'i görünüyor (iki cevap da kabul)"
+            elif oid in view.gt_boxes:
                 b = next((rec.claim_bboxes[x.claim_id] for x in plan.claims if x.subject == oid and x.claim_id in rec.claim_bboxes), None)
                 score = f" · gerçekte görünüyor{f', IoU {iou(b, view.gt_boxes[oid]):.2f}' if b else ''}"
             elif oid is not None:
                 score = " · gerçekte görünmüyor"
             ok = (c.relation == "visible") == (oid in view.gt_boxes) if oid else None
-            cls = "" if ok is None else ("ok" if ok else "bad")
+            cls = "" if ok is None else ("partial" if oid in view.gt_boxes and vf < 0.5 else ("ok" if ok else "bad"))
             claims += (f"<li class='{cls}'><b>{html.escape(c.object)}</b>: {REL_TR[c.relation]} (güven {c.confidence:.2f})"
                        f"<span class='truth'>{score}</span><span class='why'>{html.escape(c.reason or '')}</span></li>")
         unc = "".join(f"<li>{html.escape(u)}</li>" for u in plan.uncertainties) or "<li class='muted'>yok</li>"
@@ -160,6 +163,7 @@ ul,ol{{margin:0;padding-left:20px}} li{{margin:3px 0;font-size:14px}}
 .why{{display:block;color:#566273;font-size:13px}} .truth{{color:#6a7686;font-size:12px}}
 .ok{{border-left:3px solid #3c8d5a;padding-left:6px;list-style:none;margin-left:-20px}}
 .bad{{border-left:3px solid #c0392b;padding-left:6px;list-style:none;margin-left:-20px;background:#fdf1ef}}
+.partial{{border-left:3px solid #e0a526;padding-left:6px;list-style:none;margin-left:-20px}}
 .done{{color:#6a7686;text-decoration:line-through}} .muted{{color:#9aa4b1}}
 .meta{{color:#566273;font-size:13px}} .phase{{background:#284b7a;color:#fff;border-radius:3px;padding:1px 8px;margin-right:8px}}
 .note{{background:#fff4dc;border:1px solid #e0a526;border-radius:4px;padding:4px 8px;margin-top:8px;font-size:13px}}
@@ -169,7 +173,7 @@ ul,ol{{margin:0;padding-left:20px}} li{{margin:3px 0;font-size:14px}}
 <p>Uçak görevi uçuyor; her kartta kameranın o anki fotoğrafı ve modelin ne düşündüğü var. Yeni kartlar alta eklenir.</p>
 <p class="legend"><span><i class="sw" style="border-color:#2878ff"></i>modelin kutusu</span>
 <span><i class="sw" style="border-color:#ffd600"></i>gerçek konum</span>
-<span style="color:#3c8d5a">▌ iddia doğru</span><span style="color:#c0392b">▌ iddia yanlış</span>
+<span style="color:#3c8d5a">▌ iddia doğru</span><span style="color:#c0392b">▌ iddia yanlış</span><span style="color:#b07d10">▌ büyük kısmı örtülü, iki cevap da kabul</span>
 <span>Görüntünün üstü = uçuş yönü</span></p>
 <p><b>{status}</b></p></header>
 {''.join(cards)}
