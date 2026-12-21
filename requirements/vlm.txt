@@ -1,5 +1,6 @@
 # Berra Akman: VLM (Qwen 3.5, frozen), coverage, claim grounding, XAI
 -r base.txt
+ollama>=0.6  # local backend (Ollama server must be installed and running)
 torch>=2.4
 transformers>=5.0  # Qwen 3.5 needs a recent release; check the model card
 accelerate>=1.0

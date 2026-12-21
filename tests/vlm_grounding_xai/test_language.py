@@ -1,0 +1,152 @@
+"""Schema, prompt and interpreter tests with a scripted fake backend (no model needed)."""
+from __future__ import annotations
+
+import json
+from typing import Optional
+
+import numpy as np
+import pytest
+
+from uavlm.interfaces import SubGoalKind
+from uavlm.language.backends import VlmReply
+from uavlm.language.interpreter import STALE_NOTE, InterpreterConfig, VlmSceneInterpreter, norm1000_to_pixels
+from uavlm.language.prompt import build_prompt, describe_direction, relative_direction
+from uavlm.language.schema import VlmOutputError, parse_vlm_output
+from uavlm.perception.synthetic import DEFAULT_MISSION, demo_world, make_state, scene
+
+
+class ScriptedBackend:
+    model = "fake"
+
+    def __init__(self, answers: list[str]) -> None:
+        self.answers = list(answers)
+        self.users: list[str] = []
+
+    def generate(self, system: str, user: str, image: Optional[np.ndarray]) -> VlmReply:
+        self.users.append(user)
+        return VlmReply(text=self.answers.pop(0), model=self.model, latency_s=0.5)
+
+
+def answer(subgoals: list[tuple[str, str]], claims: Optional[list[dict]] = None, phase: str = "transit") -> str:
+    return json.dumps({
+        "phase": phase,
+        "subgoals": [{"kind": k, "target": t, "reason": "test"} for k, t in subgoals],
+        "claims": claims or [],
+        "uncertainties": [],
+    })
+
+
+FULL = [("observe", "depot"), ("goto", "bridge"), ("return", "home")]
+
+
+# ---------------------------------------------------------------- schema
+def test_parse_strips_fences_and_prose() -> None:
+    out = parse_vlm_output("Sure!\n```json\n" + answer(FULL) + "\n```\nDone.")
+    assert [g.kind for g in out.subgoals] == ["observe", "goto", "return"]
+
+
+@pytest.mark.parametrize("bad, msg", [
+    ("no json here", "no JSON"),
+    ('{"phase": "transit", "subgoals": [', "not closed"),
+    (answer(FULL, phase="flying"), "phase"),
+    (answer([("orbit", "depot")]), "kind"),
+    (answer(FULL, [{"object": "depot", "relation": "visible", "bbox": None, "confidence": 0.9}]), "no bbox"),
+    (answer(FULL, [{"object": "depot", "relation": "visible", "bbox": [5, 5, 1, 1], "confidence": 0.9}]), "x2 > x1"),
+    (answer(FULL, [{"object": "depot", "relation": "not_visible", "confidence": 1.5}]), "confidence"),
+])
+def test_parse_rejects_invalid(bad: str, msg: str) -> None:
+    with pytest.raises(VlmOutputError, match=msg):
+        parse_vlm_output(bad)
+
+
+# ---------------------------------------------------------------- prompt
+def test_relative_direction() -> None:
+    state = make_state(0.0, 0.0, heading_deg=90.0)  # facing east
+    world = demo_world()
+    depot = world.find("depot")
+    assert depot is not None
+    bearing, dist = relative_direction(state, depot)  # depot is north-east -> left of an east heading
+    assert bearing < 0 and dist == pytest.approx(np.hypot(620, 280))
+    assert describe_direction(3) == "straight ahead" and describe_direction(-175) == "behind"
+    assert describe_direction(35) == "35 deg right"
+
+
+def test_prompt_contains_mission_map_and_completed() -> None:
+    v = scene("start")
+    p = build_prompt("scene_v1", DEFAULT_MISSION, v.camera, v.state, demo_world(), completed=["observe depot"])
+    assert DEFAULT_MISSION.text in p.user
+    assert "Completed steps: observe depot" in p.user
+    assert '- depot ("depo", building)' in p.user
+    assert "1024 x 768" in p.user and "$" not in p.user
+
+
+# ---------------------------------------------------------------- interpreter
+def make(answers: list[str], **cfg: object) -> tuple[VlmSceneInterpreter, ScriptedBackend]:
+    be = ScriptedBackend(answers)
+    return VlmSceneInterpreter(be, InterpreterConfig(**cfg)), be  # type: ignore[arg-type]
+
+
+def run(interp: VlmSceneInterpreter, scene_name: str = "approach"):  # noqa: ANN201
+    v = scene(scene_name)
+    return interp.interpret(DEFAULT_MISSION, v.camera, v.state, demo_world())
+
+
+def test_valid_answer_becomes_plan_with_header_and_targets() -> None:
+    claims = [{"object": "depo", "relation": "visible", "bbox": [500, 0, 600, 300], "confidence": 0.8}]
+    interp, _ = make([answer(FULL, claims, phase="observe")])
+    plan = run(interp)
+    assert plan.phase == "observe"
+    assert [g.kind for g in plan.subgoals] == [SubGoalKind.OBSERVE, SubGoalKind.GOTO, SubGoalKind.RETURN]
+    assert plan.subgoals[0].target_ned == (620.0, 280.0, 0.0)
+    assert plan.subgoals[0].min_duration_s > 0 and plan.subgoals[1].min_duration_s == 0
+    assert plan.claims[0].subject == "depot"  # name resolved to id
+    assert plan.subgoals[0].claim_ids == (plan.claims[0].claim_id,)
+    assert plan.header.source == "M03-M05" and "state-0001" in plan.header.parent_ids and "cam-approach" in plan.header.parent_ids
+    rec = interp.last_call
+    assert rec is not None and rec.claim_bboxes[plan.claims[0].claim_id] == (512.0, 0.0, 614.4, 230.4)
+
+
+def test_goal_ids_stable_across_calls_and_completed_steps_dropped() -> None:
+    interp, be = make([answer(FULL), answer(FULL[1:])])
+    first = run(interp)
+    ids = {g.kind.value: g.goal_id for g in first.subgoals}
+    interp.set_completed([ids["observe"]])
+    second = run(interp)
+    assert [g.goal_id for g in second.subgoals] == [ids["goto"], ids["return"]]
+    assert "Completed steps: observe depot" in be.users[1]
+
+
+def test_retry_once_with_error_then_success() -> None:
+    interp, be = make(["not json", answer(FULL)])
+    plan = run(interp)
+    rec = interp.last_call
+    assert rec is not None and len(rec.attempts) == 2 and not rec.stale
+    assert "previous answer was invalid" in be.users[1]
+    assert plan.latency_s == pytest.approx(1.0)
+
+
+def test_unknown_map_id_is_rejected_and_retried() -> None:
+    interp, be = make([answer([("goto", "hangar")]), answer(FULL)])
+    run(interp)
+    assert "unknown map object" in be.users[1] and "depot" in be.users[1]
+
+
+def test_return_must_target_home() -> None:
+    interp, _ = make([answer([("return", "depot")]), answer([("return", "depot")])])
+    plan = run(interp)
+    rec = interp.last_call
+    assert rec is not None and rec.stale and "home" in rec.errors[0]
+    assert plan.subgoals == () and STALE_NOTE in plan.uncertainties[0]
+
+
+def test_stale_plan_reuses_last_valid_plan() -> None:
+    interp, _ = make([answer(FULL), "garbage", "still garbage"])
+    good = run(interp)
+    stale = run(interp)
+    assert [g.goal_id for g in stale.subgoals] == [g.goal_id for g in good.subgoals]
+    assert good.header.msg_id in stale.header.parent_ids
+    assert stale.uncertainties[-1].startswith(STALE_NOTE)
+
+
+def test_norm1000_conversion_clamps() -> None:
+    assert norm1000_to_pixels([-10, 0, 1200, 500], 1024, 768) == (0.0, 0.0, 1024.0, 384.0)
