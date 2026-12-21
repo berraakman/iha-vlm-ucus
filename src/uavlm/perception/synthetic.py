@@ -31,9 +31,9 @@ def demo_world() -> WorldMap:
     return WorldMap(
         map_id="demo",
         objects=(
-            WorldObject("home", "iniş bölgesi", "home", (0.0, 0.0, 0.0), radius_m=22.0),
+            WorldObject("home", "iniş bölgesi", "home", (0.0, 0.0, 0.0), radius_m=22.0, tags=("helipad_h",)),
             WorldObject("depot", "depo", "building", (620.0, 280.0, 0.0), radius_m=18.0, tags=("red_roof",)),
-            WorldObject("bridge", "köprü", "bridge", (180.0, -478.0, 0.0), radius_m=30.0),
+            WorldObject("bridge", "köprü", "bridge", (180.0, -478.0, 0.0), radius_m=30.0, tags=("over_river",)),
             WorldObject("tower", "kule", "tower", (330.0, 130.0, 0.0), radius_m=75.0, tags=("no_fly",)),
         ),
     )

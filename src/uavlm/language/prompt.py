@@ -50,11 +50,25 @@ def describe_direction(bearing_deg: float) -> str:
     return f"{a:.0f} deg {'right' if bearing_deg > 0 else 'left'}"
 
 
-def map_lines(state: VehicleState, world: WorldMap) -> str:
+# Map tags that describe how an object looks from above (prior map knowledge, not simulator truth).
+LOOKS: dict[str, str] = {
+    "red_roof": "red roof",
+    "helipad_h": "grey square pad with a white H",
+    "over_river": "brown deck across a river",
+}
+
+
+def looks_of(tags: Iterable[str]) -> str:
+    return ", ".join(LOOKS[t] for t in tags if t in LOOKS)
+
+
+def map_lines(state: VehicleState, world: WorldMap, with_looks: bool = False) -> str:
     lines = []
     for o in sorted(world.objects, key=lambda x: relative_direction(state, x)[1]):
         bearing, dist = relative_direction(state, o)
-        lines.append(f'- {o.object_id} ("{o.name}", {o.kind}): {describe_direction(bearing)}, {dist:.0f} m')
+        looks = looks_of(o.tags) if with_looks else ""
+        desc = f"{o.kind}; looks like: {looks}" if looks else o.kind
+        lines.append(f'- {o.object_id} ("{o.name}", {desc}): {describe_direction(bearing)}, {dist:.0f} m')
     return "\n".join(lines) if lines else "- (no map objects)"
 
 
@@ -85,5 +99,6 @@ def build_prompt(
         height=height,
         footprint_m=f"{footprint_width_m(camera):.0f}" if camera else "unknown",
         map_lines=map_lines(state, world),
+        map_lines_looks=map_lines(state, world, with_looks=True),  # used by scene_v2+
     )
     return Prompt(name=name, system=system_t.substitute(), user=user)

@@ -155,6 +155,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--models", nargs="+", required=True)
     ap.add_argument("--out", default=f"data/bench/run-{time.strftime('%Y%m%d-%H%M%S')}")
+    ap.add_argument("--prompt", default=InterpreterConfig().prompt_name, help="prompt template in configs/prompts")
     ap.add_argument("--limit", type=int, default=None, help="only the first N cases (quick check)")
     args = ap.parse_args(argv)
 
@@ -164,7 +165,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     out.mkdir(parents=True, exist_ok=True)
     summaries: dict[str, dict[str, object]] = {}
     for model in args.models:
-        interp = VlmSceneInterpreter(OllamaBackend(model), InterpreterConfig())
+        interp = VlmSceneInterpreter(OllamaBackend(model), InterpreterConfig(prompt_name=args.prompt))
         interp.interpret(DEFAULT_MISSION, None, make_state(0, 0, 0), world)  # warm-up: load the model, not scored
         results: list[CaseResult] = []
         with (out / f"{model.replace(':', '_')}.jsonl").open("w", encoding="utf-8") as fh:

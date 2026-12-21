@@ -79,7 +79,7 @@ def test_prompt_contains_mission_map_and_completed() -> None:
     p = build_prompt("scene_v1", DEFAULT_MISSION, v.camera, v.state, demo_world(), completed=["observe depot"])
     assert DEFAULT_MISSION.text in p.user
     assert "Completed steps: observe depot" in p.user
-    assert '- depot ("depo", building)' in p.user
+    assert '- depot ("depo", building)' in p.user  # v1: no looks
     assert "1024 x 768" in p.user and "$" not in p.user
 
 
@@ -200,3 +200,12 @@ def test_backend_timeout_falls_back_without_retry() -> None:
     assert rec is not None and rec.stale and len(rec.attempts) == 1 and "backend error" in rec.errors[0]
     assert [g.goal_id for g in stale.subgoals] == [g.goal_id for g in good.subgoals]
     assert stale.latency_s == pytest.approx(120.0)
+
+
+def test_v2_map_lines_carry_looks_and_pixel_rule() -> None:
+    v = scene("start")
+    p = build_prompt("scene_v2", DEFAULT_MISSION, v.camera, v.state, demo_world())
+    assert '- depot ("depo", building; looks like: red roof)' in p.user
+    assert '- home ("iniş bölgesi", home; looks like: grey square pad with a white H)' in p.user
+    assert '- tower ("kule", tower)' in p.user  # no_fly is not an appearance tag
+    assert "ONLY from what you see in the image pixels" in p.system and "$" not in p.user

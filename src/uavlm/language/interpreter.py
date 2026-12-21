@@ -40,7 +40,7 @@ STALE_NOTE = "eskimiş plan: model geçerli çıktı üretemedi"
 
 @dataclass(frozen=True)
 class InterpreterConfig:
-    prompt_name: str = "scene_v1"
+    prompt_name: str = "scene_v2"
     max_retries: int = 1
     accept_radius_m: float = 40.0
     observe_duration_s: float = 4.0
