@@ -63,9 +63,31 @@ def looks_of(tags: Iterable[str]) -> str:
 
 
 NO_FLY_TAG = "no_fly"
+ALIAS_PREFIX = "alias:"  # extra names the mission may use for a map object, e.g. "alias:bina"
 
 
-def map_lines(state: VehicleState, world: WorldMap, with_looks: bool = False, with_restrictions: bool = False) -> str:
+def normalize_tr(text: str) -> str:
+    """Turkish-aware lower case (Python's lower() turns 'İ' into 'i' + combining dot)."""
+    return text.replace("İ", "i").replace("I", "ı").lower()
+
+
+def names_of(obj) -> list[str]:  # noqa: ANN001  (WorldObject)
+    return [obj.name] + [t[len(ALIAS_PREFIX):] for t in obj.tags if t.startswith(ALIAS_PREFIX)]
+
+
+def mentioned(obj, text: str) -> bool:  # noqa: ANN001
+    """Is the object named in the text? Suffixes are fine ('depoyu' names 'depo'); a final p/ç/t/k may soften
+    ('ağaç' -> 'ağacı'), so the name without its last letter is accepted for those."""
+    t = normalize_tr(text)
+    for name in names_of(obj):
+        n = normalize_tr(name)
+        if n in t or (len(n) > 3 and n[-1] in "pçtk" and n[:-1] in t):
+            return True
+    return False
+
+
+def map_lines(state: VehicleState, world: WorldMap, with_looks: bool = False, with_restrictions: bool = False,
+              with_aliases: bool = False) -> str:
     lines = []
     for o in sorted(world.objects, key=lambda x: relative_direction(state, x)[1]):
         bearing, dist = relative_direction(state, o)
@@ -73,6 +95,8 @@ def map_lines(state: VehicleState, world: WorldMap, with_looks: bool = False, wi
         desc = f"{o.kind}; looks like: {looks}" if looks else o.kind
         if with_restrictions and NO_FLY_TAG in o.tags:
             desc += "; NO-FLY ZONE"
+        if with_aliases and len(names_of(o)) > 1:
+            desc += "; also called: " + ", ".join(names_of(o)[1:])
         lines.append(f'- {o.object_id} ("{o.name}", {desc}): {describe_direction(bearing)}, {dist:.0f} m')
     return "\n".join(lines) if lines else "- (no map objects)"
 
@@ -105,6 +129,7 @@ def build_prompt(
         footprint_m=f"{footprint_width_m(camera):.0f}" if camera else "unknown",
         map_lines=map_lines(state, world),
         map_lines_looks=map_lines(state, world, with_looks=True),  # used by scene_v2, v3
-        map_lines_full=map_lines(state, world, with_looks=True, with_restrictions=True),  # used by scene_v4+
+        map_lines_full=map_lines(state, world, with_looks=True, with_restrictions=True),  # used by scene_v4
+        map_lines_v5=map_lines(state, world, with_looks=True, with_restrictions=True, with_aliases=True),
     )
     return Prompt(name=name, system=system_t.substitute(), user=user)

@@ -17,7 +17,7 @@ from uavlm.interfaces import (
     WorldObject,
 )
 from uavlm.language.backends import BackendError, VlmBackend, VlmReply
-from uavlm.language.prompt import NO_FLY_TAG, build_prompt
+from uavlm.language.prompt import NO_FLY_TAG, build_prompt, mentioned, names_of
 from uavlm.language.schema import UNKNOWN_OBJECT, VlmOutput, VlmOutputError, parse_vlm_output
 
 SOURCE = "M03-M05"
@@ -40,7 +40,7 @@ STALE_NOTE = "eskimiş plan: model geçerli çıktı üretemedi"
 
 @dataclass(frozen=True)
 class InterpreterConfig:
-    prompt_name: str = "scene_v4"
+    prompt_name: str = "scene_v5"
     max_retries: int = 1
     accept_radius_m: float = 40.0
     observe_duration_s: float = 4.0
@@ -60,6 +60,7 @@ class CallRecord:
     merged_steps: list[str] = field(default_factory=list)  # goto steps folded into the following observe/return
     fixed_phase: Optional[str] = None  # e.g. "transit -> return" when only the return step was left
     dropped_completed: list[str] = field(default_factory=list)  # finished steps the model repeated
+    removed_notes: list[str] = field(default_factory=list)  # uncertainties about no-fly zones the mission did not ask for
     claim_bboxes: dict[str, tuple[float, float, float, float]] = field(default_factory=dict)  # claim_id -> pixel bbox in the camera image (until interface/claim-bbox)
 
 
@@ -114,10 +115,12 @@ class VlmSceneInterpreter:
             try:
                 output = parse_vlm_output(reply.text)
                 self._check_ids(output, world)
+                self._check_named(output, world, mission.text)
                 output = self._drop_completed(output, world)
                 output = self._merge_redundant_goto(output, world)
                 output = self._fix_return_phase(output)
                 self._check_steps(output, world)
+                output = self._filter_no_fly_notes(output, world, mission.text)
                 break
             except VlmOutputError as err:
                 record.errors.append(str(err))
@@ -187,6 +190,32 @@ class VlmSceneInterpreter:
             kept.append(g)
         return output.model_copy(update={"subgoals": kept}) if len(kept) != len(output.subgoals) else output
 
+    def _check_named(self, output: VlmOutput, world: WorldMap, mission_text: str) -> None:
+        """Berra, 2026-12-21 (A2): a goto/observe target must be named in the mission (name or alias), so the model
+        cannot swap a missing target for another object (found: 'Hangarı gözlemle' -> observe depot)."""
+        unnamed = []
+        for g in output.subgoals:
+            obj = self._resolve(world, g.target)
+            if g.kind in ("goto", "observe") and obj is not None and not mentioned(obj, mission_text):
+                unnamed.append(f"{obj.object_id} ({', '.join(names_of(obj))})")
+        if unnamed:
+            raise VlmOutputError(
+                f"the mission does not name {'; '.join(unnamed)}. Plan only steps the mission asks for; "
+                "if a mission target is not in the map, leave that step out and name it in uncertainties"
+            )
+
+    def _filter_no_fly_notes(self, output: VlmOutput, world: WorldMap, mission_text: str) -> VlmOutput:
+        """Berra, 2026-12-21 (A2): drop uncertainties about no-fly objects the mission does not ask for."""
+        silent = [o for o in world.objects if NO_FLY_TAG in o.tags and not mentioned(o, mission_text)]
+        kept = []
+        for u in output.uncertainties:
+            if any(mentioned(o, u) or o.object_id in u.lower() for o in silent):
+                if self.last_call is not None:
+                    self.last_call.removed_notes.append(u)
+                continue
+            kept.append(u)
+        return output.model_copy(update={"uncertainties": kept}) if len(kept) != len(output.uncertainties) else output
+
     def _drop_completed(self, output: VlmOutput, world: WorldMap) -> VlmOutput:
         """Steps the MissionTracker already reported as done are removed BEFORE the phase/step checks,
         so the checks see the real first remaining step (found in A1: 'goto bridge -> return' + phase transit)."""
@@ -204,8 +233,10 @@ class VlmSceneInterpreter:
         """Berra, 2026-12-21: if only 'return' is left, the phase can only be 'return'; fix it instead of re-asking.
         Only when some step is really completed: with nothing done, a lone 'return' means the model skipped steps
         (Qwen 9B failure) and must stay an error."""
-        if (self._completed and [g.kind for g in output.subgoals] == ["return"]
-                and output.phase in ("transit", "search", "observe")):
+        lone_return = [g.kind for g in output.subgoals] == ["return"]
+        # Berra, 2026-12-21 (A2): transit/search + lone return is always fixed (e.g. mission "Eve dön");
+        # observe + lone return is only fixed when steps are really completed (else it is the Qwen 9B skip error).
+        if lone_return and (output.phase in ("transit", "search") or (output.phase == "observe" and self._completed)):
             if self.last_call is not None:
                 self.last_call.fixed_phase = f"{output.phase} -> return"
             return output.model_copy(update={"phase": "return"})

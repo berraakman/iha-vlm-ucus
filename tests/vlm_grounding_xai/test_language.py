@@ -276,3 +276,68 @@ def test_v4_marks_no_fly_and_has_missing_target_rule() -> None:
     assert '- tower ("kule", tower; NO-FLY ZONE)' in p.user
     assert "leave that step out (never replace it with another object)" in p.system
     assert "never turn an observe step into goto" in p.system
+
+
+# ---------------------------------------------------------------- A2 rules (missing target, aliases, no-fly notes)
+def run_m(interp: VlmSceneInterpreter, text: str, scene_name: str = "start"):  # noqa: ANN201
+    from uavlm.interfaces import MissionCommand
+
+    v = scene(scene_name)
+    return interp.interpret(MissionCommand("m-t", text, 0.0), v.camera, v.state, demo_world())
+
+
+def test_mentioned_handles_turkish_suffixes_softening_and_dotted_i() -> None:
+    from uavlm.interfaces import WorldObject
+    from uavlm.language.prompt import mentioned
+
+    w = demo_world()
+    depot, home = w.find("depot"), w.find("home")
+    assert depot is not None and home is not None
+    assert mentioned(depot, "Kırmızı çatılı DEPOYU gözlemle") and mentioned(depot, "Binayı incele")  # alias
+    assert mentioned(home, "İNİŞ BÖLGESİNE dön") and not mentioned(depot, "Hangarı gözlemle")
+    tree = WorldObject("t1", "ağaç", "tree", (0.0, 0.0, 0.0))
+    assert mentioned(tree, "Ağacı incele")  # ç -> c softening
+
+
+def test_target_not_named_in_mission_is_rejected() -> None:
+    # A2 finding: 'Hangarı gözlemle' -> model observed the depot instead
+    interp, be = make([answer([("observe", "depot"), ("return", "home")]), answer([("return", "home")])])
+    plan = run_m(interp, "Hangarı gözlemle, sonra eve dön.")
+    assert "does not name depot" in be.users[1]
+    assert [g.kind.value for g in plan.subgoals] == ["return"] and plan.phase == "return"  # lone return fixed
+
+
+def test_alias_counts_as_named() -> None:
+    interp, _ = make([answer([("observe", "depot"), ("return", "home")])])
+    plan = run_m(interp, "Binayı incele, sonra eve dön.")
+    rec = interp.last_call
+    assert rec is not None and len(rec.attempts) == 1 and len(plan.subgoals) == 2
+
+
+def test_lone_return_with_transit_is_fixed_even_with_nothing_done() -> None:
+    interp, _ = make([answer([("return", "home")], phase="transit")])
+    plan = run_m(interp, "Eve dön.")
+    rec = interp.last_call
+    assert rec is not None and len(rec.attempts) == 1 and plan.phase == "return"
+
+
+def test_no_fly_note_removed_only_when_mission_does_not_ask() -> None:
+    def ans() -> str:
+        a = json.loads(answer([("return", "home")], phase="return"))
+        a["uncertainties"] = ["Kule yasaklı bölge olduğu için çıkarıldı."]
+        return json.dumps(a)
+
+    interp, _ = make([ans()])
+    plan = run_m(interp, "Eve dön.")
+    rec = interp.last_call
+    assert rec is not None and plan.uncertainties == () and rec.removed_notes
+    interp, _ = make([ans()])
+    plan = run_m(interp, "Kuleyi yakından incele ve eve dön.")
+    assert plan.uncertainties == ("Kule yasaklı bölge olduğu için çıkarıldı.",)
+
+
+def test_v5_map_shows_aliases_and_order_rule() -> None:
+    v = scene("start")
+    p = build_prompt("scene_v5", DEFAULT_MISSION, v.camera, v.state, demo_world())
+    assert "also called: bina, ambar" in p.user and "NO-FLY ZONE" in p.user
+    assert 'joined only by "ve" (and) may be done in any order' in p.system

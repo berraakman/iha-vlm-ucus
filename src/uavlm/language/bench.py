@@ -40,6 +40,7 @@ class BenchCase:
     mission: str = DEFAULT_MISSION.text
     expected: tuple[tuple[str, str], ...] = tuple(FULL_STEPS)
     flag: tuple[str, ...] = ()  # if set, one uncertainty must contain one of these words
+    alt_expected: tuple[tuple[tuple[str, str], ...], ...] = ()  # other accepted orders ('ve' joins: any order)
 
 
 # A2 mission set (Berra, 2026-12-21): synonyms / order, single step / two observes, missing target, no-fly zone.
@@ -53,6 +54,7 @@ MISSIONS: list[tuple[str, str, tuple[tuple[str, str], ...], tuple[str, ...]]] = 
     ("one1", "Eve dön.", ((R, "home"),), ()),
     ("one2", "İniş bölgesine geri dön.", ((R, "home"),), ()),
     ("obs2", "Depoyu ve köprüyü gözlemle, sonra iniş bölgesine dön.", ((O, "depot"), (O, "bridge"), (R, "home")), ()),
+    ("alias", "Binayı incele, sonra eve dön.", ((O, "depot"), (R, "home")), ()),
     ("noret", "Köprüyü incele.", ((O, "bridge"),), ()),
     ("miss1", "Hangarı gözlemle, sonra eve dön.", ((R, "home"),), ("hangar",)),
     ("miss2", "Depoyu gözlemle, sonra benzin istasyonunun üzerinden geç ve eve dön.", ((O, "depot"), (R, "home")), ("benzin", "istasyon")),
@@ -62,8 +64,11 @@ MISSIONS: list[tuple[str, str, tuple[tuple[str, str], ...], tuple[str, ...]]] = 
 MISSION_VIEWS = [("a", -90.0, -70.0, 26.0), ("b", 200.0, -440.0, 240.0)]  # after take-off; over the river
 
 
+ANY_ORDER = {"obs2": (((O, "bridge"), (O, "depot"), (R, "home")),)}  # Berra, 2026-12-21: 've' does not fix order
+
+
 def make_mission_cases() -> list[BenchCase]:
-    return [BenchCase(f"{mid}-{vid}", mid, n, e, h, (), None, text, steps, flag)
+    return [BenchCase(f"{mid}-{vid}", mid, n, e, h, (), None, text, steps, flag, ANY_ORDER.get(mid, ()))
             for mid, text, steps, flag in MISSIONS for vid, n, e, h in MISSION_VIEWS]
 
 
@@ -122,6 +127,7 @@ class CaseResult:
     fixed_phase: Optional[str] = None
     dropped_completed: list[str] = field(default_factory=list)
     uncertainties: list[str] = field(default_factory=list)
+    removed_notes: list[str] = field(default_factory=list)
     flag_ok: Optional[bool] = None  # case expects an uncertainty about a missing / no-fly target
 
 
@@ -168,7 +174,8 @@ def run_case(interp: VlmSceneInterpreter, case: BenchCase, world: WorldMap) -> C
     res = CaseResult(
         model=interp.backend.model, case_id=case.case_id, kind=case.kind, valid=not rec.stale, tries=len(rec.attempts),
         latency_s=plan.latency_s, out_tokens=sum(a.completion_tokens or 0 for a in rec.attempts),
-        steps_ok=(steps == expected), steps=steps, expected_steps=expected, errors=rec.errors,
+        steps_ok=steps in [expected] + [[f"{k} {t}" for k, t in alt if (k, t) not in case.completed] for alt in case.alt_expected],
+        steps=steps, expected_steps=expected, errors=rec.errors,
     )
     for oid, c in said.items():
         if c.relation == "visible" and oid not in in_image:
@@ -190,6 +197,7 @@ def run_case(interp: VlmSceneInterpreter, case: BenchCase, world: WorldMap) -> C
     res.merged_steps, res.fixed_phase = list(rec.merged_steps), rec.fixed_phase
     res.dropped_completed = list(rec.dropped_completed)
     res.uncertainties = list(plan.uncertainties)
+    res.removed_notes = list(rec.removed_notes)
     if case.flag:
         res.flag_ok = any(w in u.lower() for u in plan.uncertainties for w in case.flag)
     for c in plan.claims:
