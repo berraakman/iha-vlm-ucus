@@ -12,6 +12,7 @@ import json
 import math
 import statistics
 import time
+import zlib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -89,7 +90,8 @@ class CaseResult:
 
 def run_case(interp: VlmSceneInterpreter, case: BenchCase, world: WorldMap) -> CaseResult:
     state = make_state(case.north, case.east, case.heading_deg)
-    view = render_view(world, state, cloud=case.cloud, seed=hash(case.case_id) % 1000, frame_id=f"cam-{case.case_id}")
+    view = render_view(world, state, cloud=case.cloud, seed=zlib.crc32(case.case_id.encode()) % 1000,
+                       frame_id=f"cam-{case.case_id}")  # crc32: stable across runs (hash() is salted)
     interp.reset()
     interp.mark_completed_steps(case.completed)
     plan = interp.interpret(DEFAULT_MISSION, view.camera, view.state, world)
