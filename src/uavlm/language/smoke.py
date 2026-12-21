@@ -1,6 +1,6 @@
 """One real VLM call on a synthetic scene, printed in full. Local exploration tool, not a test.
 
-    python -m uavlm.language.smoke --model qwen3.5:4b-q4_K_M --scene approach --save /tmp/approach.png
+    python -m uavlm.language.smoke --model gemma4:12b-it-q4_K_M --scene approach --save /tmp/approach.png
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def iou(a: Box, b: Box) -> float:
 
 def main(argv: Optional[list[str]] = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--model", default="qwen3.5:4b-q4_K_M")
+    ap.add_argument("--model", default="gemma4:12b-it-q4_K_M")
     ap.add_argument("--scene", default="approach", choices=sorted(SCENES))
     ap.add_argument("--save", help="save the input image here")
     ap.add_argument("--think", action="store_true", help="enable the model's thinking mode")
