@@ -82,6 +82,14 @@ def main(argv: Optional[list[str]] = None) -> None:
     names = {o.object_id: o.name for o in world.objects}
     interp = VlmSceneInterpreter(OllamaBackend(args.model), InterpreterConfig())
     cards: list[str] = []
+    path = Path(args.out)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8"><meta http-equiv="refresh" content="2">'
+                    '<title>VLM demo</title></head><body style="font-family:-apple-system,Helvetica;padding:32px;color:#284b7a">'
+                    f'<h2>Model yükleniyor ve ilk kareye bakıyor…</h2><p>{html.escape(args.model)} · sayfa kendini yeniliyor</p></body></html>',
+                    encoding="utf-8")
+    if not args.no_open:
+        subprocess.run(["open", str(path)], check=False)
     for i, f in enumerate(FLIGHT):
         view = render_view(world, make_state(f.north, f.east, f.heading_deg), cloud=f.cloud, seed=i, frame_id=f"cam-demo-{i + 1}")
         interp.mark_completed_steps(f.completed)
@@ -136,7 +144,11 @@ def main(argv: Optional[list[str]] = None) -> None:
   </div>
 </section>""")
 
-        page = f"""<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8"><title>VLM demo · {html.escape(args.model)}</title>
+        running = i + 1 < len(FLIGHT)
+        refresh = '<meta http-equiv="refresh" content="3">' if running else ""
+        status = (f"{i + 1}/{len(FLIGHT)} kare bitti · model {i + 2}. kareye bakıyor… (sayfa kendini yeniliyor)"
+                  if running else f"Bitti: {len(FLIGHT)}/{len(FLIGHT)} kare.")
+        page = f"""<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8">{refresh}<title>VLM demo · {html.escape(args.model)}</title>
 <style>
 body{{font-family:-apple-system,Helvetica,Arial,sans-serif;background:#f4f5f7;color:#1d2430;margin:0;padding:24px 32px}}
 header h1{{margin:0 0 4px;font-size:22px;color:#284b7a}} header p{{margin:2px 0;color:#566273}}
@@ -152,20 +164,17 @@ ul,ol{{margin:0;padding-left:20px}} li{{margin:3px 0;font-size:14px}}
 .meta{{color:#566273;font-size:13px}} .phase{{background:#284b7a;color:#fff;border-radius:3px;padding:1px 8px;margin-right:8px}}
 .note{{background:#fff4dc;border:1px solid #e0a526;border-radius:4px;padding:4px 8px;margin-top:8px;font-size:13px}}
 </style></head><body>
-<header><h1>VLM sahne yorumlayıcı · canlı demo</h1>
+<header><h1>VLM sahne yorumlayıcı · adım adım demo</h1>
 <p>Model: <b>{html.escape(args.model)}</b> (frozen, Ollama) · Görev: “{html.escape(DEFAULT_MISSION.text)}”</p>
+<p>Uçak görevi uçuyor; her kartta kameranın o anki fotoğrafı ve modelin ne düşündüğü var. Yeni kartlar alta eklenir.</p>
 <p class="legend"><span><i class="sw" style="border-color:#2878ff"></i>modelin kutusu</span>
 <span><i class="sw" style="border-color:#ffd600"></i>gerçek konum</span>
 <span style="color:#3c8d5a">▌ iddia doğru</span><span style="color:#c0392b">▌ iddia yanlış</span>
 <span>Görüntünün üstü = uçuş yönü</span></p>
-<p>{i + 1}/{len(FLIGHT)} kare işlendi.</p></header>
+<p><b>{status}</b></p></header>
 {''.join(cards)}
 </body></html>"""
-        path = Path(args.out)
-        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(page, encoding="utf-8")
-        if i == 0 and not args.no_open:
-            subprocess.run(["open", str(path)], check=False)
     print(f"written: {Path(args.out).resolve()}")
 
 
