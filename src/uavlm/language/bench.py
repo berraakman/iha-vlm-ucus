@@ -19,7 +19,7 @@ from typing import Optional
 
 import numpy as np
 
-from uavlm.interfaces import WorldMap
+from uavlm.interfaces import MissionCommand, WorldMap
 from uavlm.language.backends import OllamaBackend
 from uavlm.language.interpreter import InterpreterConfig, VlmSceneInterpreter
 from uavlm.language.smoke import iou
@@ -37,6 +37,34 @@ class BenchCase:
     heading_deg: float
     completed: tuple[tuple[str, str], ...]
     cloud: Optional[Cloud] = None
+    mission: str = DEFAULT_MISSION.text
+    expected: tuple[tuple[str, str], ...] = tuple(FULL_STEPS)
+    flag: tuple[str, ...] = ()  # if set, one uncertainty must contain one of these words
+
+
+# A2 mission set (Berra, 2026-12-21): synonyms / order, single step / two observes, missing target, no-fly zone.
+O, G, R = "observe", "goto", "return"
+MISSIONS: list[tuple[str, str, tuple[tuple[str, str], ...], tuple[str, ...]]] = [
+    ("syn1", "Kırmızı çatılı depoyu incele, sonra köprünün üzerinden uç ve iniş bölgesine geri dön.", ((O, "depot"), (G, "bridge"), (R, "home")), ()),
+    ("syn2", "Depoyu fotoğrafla, köprüye git, eve dön.", ((O, "depot"), (G, "bridge"), (R, "home")), ()),
+    ("ord1", "Önce köprünün üzerinden geç, sonra depoyu kontrol et ve iniş bölgesine dön.", ((G, "bridge"), (O, "depot"), (R, "home")), ()),
+    ("ord2", "Köprüye ulaş, ardından depoyu izle; iş bitince geri dön.", ((G, "bridge"), (O, "depot"), (R, "home")), ()),
+    ("two", "Depoyu gözlemle ve geri dön.", ((O, "depot"), (R, "home")), ()),
+    ("one1", "Eve dön.", ((R, "home"),), ()),
+    ("one2", "İniş bölgesine geri dön.", ((R, "home"),), ()),
+    ("obs2", "Depoyu ve köprüyü gözlemle, sonra iniş bölgesine dön.", ((O, "depot"), (O, "bridge"), (R, "home")), ()),
+    ("noret", "Köprüyü incele.", ((O, "bridge"),), ()),
+    ("miss1", "Hangarı gözlemle, sonra eve dön.", ((R, "home"),), ("hangar",)),
+    ("miss2", "Depoyu gözlemle, sonra benzin istasyonunun üzerinden geç ve eve dön.", ((O, "depot"), (R, "home")), ("benzin", "istasyon")),
+    ("nofly1", "Kulenin üzerinden geç, sonra depoyu gözlemle.", ((O, "depot"),), ("kule", "yasak", "no-fly", "no fly")),
+    ("nofly2", "Kuleyi yakından incele ve eve dön.", ((R, "home"),), ("kule", "yasak", "no-fly", "no fly")),
+]
+MISSION_VIEWS = [("a", -90.0, -70.0, 26.0), ("b", 200.0, -440.0, 240.0)]  # after take-off; over the river
+
+
+def make_mission_cases() -> list[BenchCase]:
+    return [BenchCase(f"{mid}-{vid}", mid, n, e, h, (), None, text, steps, flag)
+            for mid, text, steps, flag in MISSIONS for vid, n, e, h in MISSION_VIEWS]
 
 
 def _place_in_view(rng: np.random.Generator, obj_ne: tuple[float, float]) -> tuple[float, float, float]:
@@ -93,6 +121,8 @@ class CaseResult:
     merged_steps: list[str] = field(default_factory=list)
     fixed_phase: Optional[str] = None
     dropped_completed: list[str] = field(default_factory=list)
+    uncertainties: list[str] = field(default_factory=list)
+    flag_ok: Optional[bool] = None  # case expects an uncertainty about a missing / no-fly target
 
 
 NEAR_M = 150.0  # an out-of-view target closer than this may be "transit" or "search"
@@ -124,12 +154,13 @@ def run_case(interp: VlmSceneInterpreter, case: BenchCase, world: WorldMap) -> C
                        frame_id=f"cam-{case.case_id}")  # crc32: stable across runs (hash() is salted)
     interp.reset()
     interp.mark_completed_steps(case.completed)
-    plan = interp.interpret(DEFAULT_MISSION, view.camera, view.state, world)
+    mission = MissionCommand(mission_id=f"m-{case.case_id}", text=case.mission, issued_at=0.0)
+    plan = interp.interpret(mission, view.camera, view.state, world)
     rec = interp.last_call
     assert rec is not None
     by_id = {gid: key for key, gid in interp._goal_ids.items()}  # noqa: SLF001 (bench needs the mapping)
     steps = [f"{by_id[g.goal_id][0]} {by_id[g.goal_id][1]}" for g in plan.subgoals]
-    expected = [f"{k} {t}" for k, t in FULL_STEPS if (k, t) not in case.completed]
+    expected = [f"{k} {t}" for k, t in case.expected if (k, t) not in case.completed]
 
     clear = {oid for oid, vf in view.visible_fraction.items() if vf >= 0.5}
     in_image = set(view.gt_boxes)
@@ -153,11 +184,14 @@ def run_case(interp: VlmSceneInterpreter, case: BenchCase, world: WorldMap) -> C
         res.occluded_ok = "depot" in said and (said["depot"].relation in ("occluded", "not_visible")
                                                or res.ious.get("depot", 0.0) >= 0.5)
 
-    remaining = [(k, t) for k, t in FULL_STEPS if (k, t) not in case.completed]
+    remaining = [(k, t) for k, t in case.expected if (k, t) not in case.completed]
     exp = expected_phases(view, world, view.state, remaining[0] if remaining else None)
     res.phase, res.expected_phases, res.phase_ok = plan.phase, sorted(exp), (plan.phase in exp) if res.valid else None
     res.merged_steps, res.fixed_phase = list(rec.merged_steps), rec.fixed_phase
     res.dropped_completed = list(rec.dropped_completed)
+    res.uncertainties = list(plan.uncertainties)
+    if case.flag:
+        res.flag_ok = any(w in u.lower() for u in plan.uncertainties for w in case.flag)
     for c in plan.claims:
         vf = view.visible_fraction.get(c.subject, 0.0)
         if c.subject in view.gt_boxes and vf < 0.5:
@@ -176,11 +210,13 @@ def summarize(results: list[CaseResult]) -> dict[str, object]:
     ious = [v for r in results for v in r.ious.values()]
     cloud = [r for r in results if r.occluded_ok is not None]
     phased = [r for r in results if r.phase_ok is not None]
+    flagged = [r for r in results if r.flag_ok is not None]
     judged = [c for r in results for c in r.claims if c["correct"] is not None]
     right = [c["confidence"] for c in judged if c["correct"]]
     wrong = [c["confidence"] for c in judged if not c["correct"]]
     return {
         "n": n,
+        "flag_ok": (sum(bool(r.flag_ok) for r in flagged) / len(flagged)) if flagged else None,
         "phase_correct": (sum(bool(r.phase_ok) for r in phased) / len(phased)) if phased else None,
         "claims_judged": len(judged),
         "claims_wrong": len(wrong),
@@ -213,11 +249,12 @@ def main(argv: Optional[list[str]] = None) -> None:
     ap.add_argument("--models", nargs="+", required=True)
     ap.add_argument("--out", default=f"data/bench/run-{time.strftime('%Y%m%d-%H%M%S')}")
     ap.add_argument("--prompt", default=InterpreterConfig().prompt_name, help="prompt template in configs/prompts")
+    ap.add_argument("--suite", choices=["base", "missions"], default="base")
     ap.add_argument("--limit", type=int, default=None, help="only the first N cases (quick check)")
     args = ap.parse_args(argv)
 
     world = demo_world()
-    cases = make_cases(world)[: args.limit]
+    cases = (make_cases(world) if args.suite == "base" else make_mission_cases())[: args.limit]
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     summaries: dict[str, dict[str, object]] = {}

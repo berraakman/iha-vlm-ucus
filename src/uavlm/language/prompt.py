@@ -62,12 +62,17 @@ def looks_of(tags: Iterable[str]) -> str:
     return ", ".join(LOOKS[t] for t in tags if t in LOOKS)
 
 
-def map_lines(state: VehicleState, world: WorldMap, with_looks: bool = False) -> str:
+NO_FLY_TAG = "no_fly"
+
+
+def map_lines(state: VehicleState, world: WorldMap, with_looks: bool = False, with_restrictions: bool = False) -> str:
     lines = []
     for o in sorted(world.objects, key=lambda x: relative_direction(state, x)[1]):
         bearing, dist = relative_direction(state, o)
         looks = looks_of(o.tags) if with_looks else ""
         desc = f"{o.kind}; looks like: {looks}" if looks else o.kind
+        if with_restrictions and NO_FLY_TAG in o.tags:
+            desc += "; NO-FLY ZONE"
         lines.append(f'- {o.object_id} ("{o.name}", {desc}): {describe_direction(bearing)}, {dist:.0f} m')
     return "\n".join(lines) if lines else "- (no map objects)"
 
@@ -99,6 +104,7 @@ def build_prompt(
         height=height,
         footprint_m=f"{footprint_width_m(camera):.0f}" if camera else "unknown",
         map_lines=map_lines(state, world),
-        map_lines_looks=map_lines(state, world, with_looks=True),  # used by scene_v2+
+        map_lines_looks=map_lines(state, world, with_looks=True),  # used by scene_v2, v3
+        map_lines_full=map_lines(state, world, with_looks=True, with_restrictions=True),  # used by scene_v4+
     )
     return Prompt(name=name, system=system_t.substitute(), user=user)

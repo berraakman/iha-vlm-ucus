@@ -187,7 +187,7 @@ def test_goto_right_before_observe_same_target_is_merged() -> None:
 
 
 def test_goto_to_other_target_is_not_merged() -> None:
-    interp, _ = make([answer([("goto", "tower"), *FULL])])
+    interp, _ = make([answer([("goto", "home"), *FULL])])  # goto home, then observe depot: different targets
     plan = run(interp)
     assert len(plan.subgoals) == 4
 
@@ -261,3 +261,18 @@ def test_repeated_finished_step_is_dropped_before_phase_check() -> None:
     rec = interp.last_call
     assert rec is not None and rec.dropped_completed == ["goto bridge"] and rec.fixed_phase == "transit -> return"
     assert plan.phase == "return" and [g.kind.value for g in plan.subgoals] == ["return"]
+
+
+def test_no_fly_target_is_rejected_and_retried() -> None:
+    interp, be = make([answer([("goto", "tower"), *FULL]), answer(FULL)])
+    plan = run(interp)
+    assert "NO-FLY ZONE" in be.users[1]
+    assert [g.kind.value for g in plan.subgoals] == ["observe", "goto", "return"]
+
+
+def test_v4_marks_no_fly_and_has_missing_target_rule() -> None:
+    v = scene("start")
+    p = build_prompt("scene_v4", DEFAULT_MISSION, v.camera, v.state, demo_world())
+    assert '- tower ("kule", tower; NO-FLY ZONE)' in p.user
+    assert "leave that step out (never replace it with another object)" in p.system
+    assert "never turn an observe step into goto" in p.system

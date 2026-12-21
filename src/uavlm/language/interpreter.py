@@ -17,7 +17,7 @@ from uavlm.interfaces import (
     WorldObject,
 )
 from uavlm.language.backends import BackendError, VlmBackend, VlmReply
-from uavlm.language.prompt import build_prompt
+from uavlm.language.prompt import NO_FLY_TAG, build_prompt
 from uavlm.language.schema import UNKNOWN_OBJECT, VlmOutput, VlmOutputError, parse_vlm_output
 
 SOURCE = "M03-M05"
@@ -40,7 +40,7 @@ STALE_NOTE = "eskimiş plan: model geçerli çıktı üretemedi"
 
 @dataclass(frozen=True)
 class InterpreterConfig:
-    prompt_name: str = "scene_v3"
+    prompt_name: str = "scene_v4"
     max_retries: int = 1
     accept_radius_m: float = 40.0
     observe_duration_s: float = 4.0
@@ -157,7 +157,16 @@ class VlmSceneInterpreter:
         bad += [c.object for c in output.claims if c.object != UNKNOWN_OBJECT and self._resolve(world, c.object) is None]
         if bad:
             known = ", ".join(o.object_id for o in world.objects)
-            raise VlmOutputError(f"unknown map object id(s): {', '.join(sorted(set(bad)))}. Known ids: {known}")
+            raise VlmOutputError(
+                f"unknown map object id(s): {', '.join(sorted(set(bad)))}. Known ids: {known}. "
+                "If a mission target is not in the map, leave that step out and name it in uncertainties"
+            )
+        no_fly = [g.target for g in output.subgoals
+                  if g.kind in ("goto", "observe") and NO_FLY_TAG in getattr(self._resolve(world, g.target), "tags", ())]
+        if no_fly:  # Berra, 2026-12-21: safety is not left to the model alone
+            raise VlmOutputError(
+                f"{', '.join(no_fly)} is a NO-FLY ZONE: leave that step out and say so in uncertainties"
+            )
         home = next((o for o in world.objects if o.kind == "home"), None)
         for g in output.subgoals:
             if g.kind == "return" and home is not None and self._resolve(world, g.target) is not home:
