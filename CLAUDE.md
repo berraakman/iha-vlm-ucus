@@ -18,7 +18,7 @@ Mevcut branch'e bak (`git branch --show-current`). Branch adı önekiyle eşleş
 | Branch öneki | Kişi | Rol dokümanı | Değiştirebileceği yerler |
 |---|---|---|---|
 | `feature/planning-control-rl` | Recep Kaan Karaman | `docs/roles/recep.md` | `src/uavlm/planning/`, `selection/`, `control/`, `learning/`, `tests/planning_control_rl/`, `requirements/planning.txt` |
-| `feature/vlm-grounding-xai` | Berra Akman | `docs/roles/berra.md` | `src/uavlm/perception/`, `language/`, `grounding/`, `xai/`, `configs/prompts/`, `tests/vlm_grounding_xai/`, `requirements/vlm.txt` |
+| `feature/vlm-grounding-xai` | Berra Akman | `docs/roles/berra.md` | `src/uavlm/perception/`, `language/`, `grounding/`, `xai/`, `configs/prompts/`, `ui/`, `docs/UI.md`, `tests/vlm_grounding_xai/`, `requirements/vlm.txt` |
 | `feature/sim-estimation-eval` | Dilara Cömert | `docs/roles/dilara.md` | `src/uavlm/sim/`, `estimation/`, `runtime/`, `eval/`, `configs/platform.yaml`, `configs/scenarios/`, `scripts/`, `tests/sim_estimation_eval/`, `requirements/sim.txt` |
 | `interface/<konu>` | ortak (3 onay) | `docs/INTERFACES.md` | `src/uavlm/interfaces/`, `docs/`, `CLAUDE.md`, `README.md`, `pyproject.toml` |
 
@@ -46,5 +46,7 @@ Rol dokümanını oku, sonra `docs/ARCHITECTURE.md` ve `docs/INTERFACES.md`'yi o
 ## Durum
 - Arayüz kodu `main`'de hazır: `src/uavlm/interfaces/` (`messages.py`, `modules.py`). `from uavlm.interfaces import ...` ile kullan.
 - Kurulum: `python3 -m venv .venv && source .venv/bin/activate && pip install --upgrade pip && pip install -e ".[dev]"`
+- Görev ekranı (UI) tasarımı `ui/index.html`'de hazır, şimdilik sahte veriyle çalışıyor. Hangi panelin hangi mesajı okuduğu ve gerçek veriye bağlama planı: `docs/UI.md`.
+  Senin modülünün çıktısı ekranda görünüyorsa (tabloya bak) alan isimlerini bozma; ekran bu isimlerle okuyacak.
 - Kendi paketini (`src/uavlm/<paket>/`) kendin oluşturursun. Sınıfların `modules.py`'deki protokolleri sağlamalı.
   Kendi testlerini `tests/<alanın>/` altına yaz. Diğer modüller yokken sözleşmeye uyan sahte veri kullan.

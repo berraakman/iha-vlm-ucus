@@ -26,6 +26,7 @@ Sıradaki alt hedefe uçağın gerçekten uçabileceği rotalar üretiyor, değe
 ## İş birliği
 - NMPC'nin uçak modeli ve RL ortamı (gözlem, ödül, reset): Dilara ile.
 - RL ödülüne iddia durumlarının nasıl gireceği: Berra ile.
+- Görev ekranı rotaları ve "neden bu rota" açıklamasını senin `Selection.reason`, `scores` ve `first_violation` alanlarından gösterir. Bunları okunur yaz (ör. `yasak bölge (kule) @t=+21.5 s`).
 - Yükün en ağır olan sensin: sistem önce kural tabanlı seçiciyle çalışsın, RL sonra eklensin.
 
 ## Bitti listesi

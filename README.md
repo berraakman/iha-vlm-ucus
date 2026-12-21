@@ -14,6 +14,9 @@ Doğal dil görevli sabit kanatlı İHA için görsel-dil destekli otonom uçuş
 - `docs/ARCHITECTURE.md`: modüller, veri akışı, aşamalar
 - `docs/INTERFACES.md`: modüller arası sözleşme (isimler, alanlar, birimler)
 - `docs/roles/<kişi>.md`: kişi başına görevler, girdi/çıktılar, bitti listesi
+- `docs/UI.md`: görev ekranı; hangi panel hangi mesajı gösteriyor
+- `src/uavlm/interfaces/`: arayüz kodu (mesajlar + modül imzaları)
+- `ui/index.html`: görev ekranı tasarımı. Tarayıcıda aç, sahte veriyle çalışır
 - Ana plan: `IHA_VLM_Proje_Plani.pdf` (repoda yok, grup içinde paylaşılıyor)
 
 ## Başlarken

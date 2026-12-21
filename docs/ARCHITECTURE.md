@@ -22,6 +22,7 @@ Modül numaraları (M00–M23) hocanın referans mimarisindeki numaralardır. Ra
 | – | Karar izi analizi, karşı-olgusal | M17, M18 | Berra | `uavlm.xai` |
 | – | Eğitim (supervised, CVaR-PPO) | M21 | Recep | `uavlm.learning` |
 | – | Deney koşucusu, baseline, metrikler | M19, M20 | Dilara | `uavlm.eval` |
+| – | Görev ekranı (UI), salt okunur | – | Berra | `ui/` (bkz. `docs/UI.md`) |
 
 ## Veri akışı (bir kontrol adımı)
 

@@ -12,7 +12,7 @@ Herkesin üzerinde çalıştığı zemini kuruyorsun: uçağı uçuran simülat�
 | `configs/platform.yaml` | Uçuş zarfı: V_min, V_max, V_cruise, max yatış, tırmanma/alçalma açıları, kütle, batarya, enerji modeli |
 | StateEstimator | EKF: konum, hız, açılar, rüzgâr. Son ölçüm zamanı (kanıt yaşı) |
 | CommandGate | Süre kontrolü, tek yazar. Geç/başarısız çözümde loiter |
-| Ana döngü (`uavlm.runtime`) | MissionTracker, üç hızlı zamanlama, karar izi kaydı, modül bazında süre ölçümü |
+| Ana döngü (`uavlm.runtime`) | MissionTracker, üç hızlı zamanlama, karar izi kaydı (`runs/<run_id>/trace.jsonl`, görev ekranı bunu oynatır, bkz. `docs/UI.md`), modül bazında süre ölçümü |
 | Deney (`uavlm.eval`) | Baseline B0 (waypoint + L1/PID), yöntem × koşul × seed koşucusu, 6 metrik + CVaR, grafikler |
 
 ## Girdilerin
