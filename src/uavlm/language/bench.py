@@ -86,6 +86,35 @@ class CaseResult:
     occluded_ok: Optional[bool] = None  # cloud cases: occluded / not_visible, or visible with a correct box (IoU >= 0.5)
     ious: dict[str, float] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
+    phase: str = ""
+    expected_phases: list[str] = field(default_factory=list)
+    phase_ok: Optional[bool] = None
+    claims: list[dict] = field(default_factory=list)  # subject, relation, confidence, correct (None = not judged)
+    merged_steps: list[str] = field(default_factory=list)
+    fixed_phase: Optional[str] = None
+
+
+NEAR_M = 150.0  # an out-of-view target closer than this may be "transit" or "search"
+
+
+def expected_phases(view, world: WorldMap, state, current: Optional[tuple[str, str]]) -> set[str]:  # noqa: ANN001
+    """Phase rules (Berra, 2026-12-21)."""
+    if current is None:
+        return {"done"}
+    kind, target = current
+    if kind == "return":
+        return {"return"}
+    if kind == "goto":
+        return {"transit"}
+    vf = view.visible_fraction.get(target, 0.0)
+    if target in view.gt_boxes and vf >= 0.5:
+        return {"observe"}
+    if target in view.gt_boxes:  # mostly hidden (cloud)
+        return {"search", "observe"}
+    obj = world.find(target)
+    assert obj is not None
+    dist = math.hypot(obj.position_ned[0] - state.position_ned[0], obj.position_ned[1] - state.position_ned[1])
+    return {"transit", "search"} if dist < NEAR_M else {"transit"}
 
 
 def run_case(interp: VlmSceneInterpreter, case: BenchCase, world: WorldMap) -> CaseResult:
@@ -122,6 +151,20 @@ def run_case(interp: VlmSceneInterpreter, case: BenchCase, world: WorldMap) -> C
         # Berra, 2026-12-21: seeing the depot through the cloud with a correct box is also right
         res.occluded_ok = "depot" in said and (said["depot"].relation in ("occluded", "not_visible")
                                                or res.ious.get("depot", 0.0) >= 0.5)
+
+    remaining = [(k, t) for k, t in FULL_STEPS if (k, t) not in case.completed]
+    exp = expected_phases(view, world, view.state, remaining[0] if remaining else None)
+    res.phase, res.expected_phases, res.phase_ok = plan.phase, sorted(exp), (plan.phase in exp) if res.valid else None
+    res.merged_steps, res.fixed_phase = list(rec.merged_steps), rec.fixed_phase
+    for c in plan.claims:
+        vf = view.visible_fraction.get(c.subject, 0.0)
+        if c.subject in view.gt_boxes and vf < 0.5:
+            correct: Optional[bool] = None  # mostly hidden: either answer is acceptable, not judged
+        elif c.relation == "visible":
+            correct = c.subject in view.gt_boxes and res.ious.get(c.subject, 0.0) >= 0.3
+        else:
+            correct = c.subject not in clear
+        res.claims.append({"subject": c.subject, "relation": c.relation, "confidence": c.confidence, "correct": correct})
     return res
 
 
@@ -130,8 +173,18 @@ def summarize(results: list[CaseResult]) -> dict[str, object]:
     lat = sorted(r.latency_s for r in results)
     ious = [v for r in results for v in r.ious.values()]
     cloud = [r for r in results if r.occluded_ok is not None]
+    phased = [r for r in results if r.phase_ok is not None]
+    judged = [c for r in results for c in r.claims if c["correct"] is not None]
+    right = [c["confidence"] for c in judged if c["correct"]]
+    wrong = [c["confidence"] for c in judged if not c["correct"]]
     return {
         "n": n,
+        "phase_correct": (sum(bool(r.phase_ok) for r in phased) / len(phased)) if phased else None,
+        "claims_judged": len(judged),
+        "claims_wrong": len(wrong),
+        "conf_mean_right": statistics.mean(right) if right else None,
+        "conf_mean_wrong": statistics.mean(wrong) if wrong else None,
+        "brier": statistics.mean((c["confidence"] - float(c["correct"])) ** 2 for c in judged) if judged else None,
         "valid_first_try": sum(r.valid and r.tries == 1 for r in results) / n,
         "stale": sum(not r.valid for r in results) / n,
         "steps_correct": sum(r.steps_ok for r in results) / n,

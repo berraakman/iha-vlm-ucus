@@ -233,3 +233,21 @@ def test_v3_keeps_observe_verb_rule() -> None:
     p = build_prompt("scene_v3", DEFAULT_MISSION, v.camera, v.state, demo_world())
     assert "never turn an observe step into goto" in p.system
     assert "ONLY from what you see in the image pixels" in p.system and "looks like" in p.user
+
+
+# ---------------------------------------------------------------- bench scoring rules
+def test_expected_phase_rules() -> None:
+    from uavlm.language.bench import expected_phases
+
+    w = demo_world()
+    for name, current, want in [
+        ("start", ("observe", "depot"), {"transit"}),          # far, out of view
+        ("approach", ("observe", "depot"), {"observe"}),        # clearly visible
+        ("cloud", ("observe", "depot"), {"search", "observe"}),  # mostly hidden
+        ("bridge", ("goto", "bridge"), {"transit"}),            # goto is always transit
+        ("start", ("return", "home"), {"return"}),
+    ]:
+        v = scene(name)
+        assert expected_phases(v, w, v.state, current) == want, name
+    v = scene("start")
+    assert expected_phases(v, w, v.state, None) == {"done"}
