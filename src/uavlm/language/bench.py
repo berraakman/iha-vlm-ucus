@@ -347,6 +347,13 @@ def summarize(results: list[CaseResult]) -> dict[str, object]:
     }
 
 
+def _plain(o: object) -> object:
+    """numpy scalars (from iou() on pixel boxes) -> plain Python for JSON."""
+    if isinstance(o, np.generic):
+        return o.item()
+    raise TypeError(f"Object of type {type(o).__name__} is not JSON serializable")
+
+
 def fmt(v: object) -> str:
     if v is None:
         return "–"
@@ -378,7 +385,7 @@ def main(argv: Optional[list[str]] = None) -> None:
             for i, case in enumerate(cases, 1):
                 r = run_case(interp, case, world)
                 results.append(r)
-                fh.write(json.dumps(asdict(r), ensure_ascii=False) + "\n")
+                fh.write(json.dumps(asdict(r), ensure_ascii=False, default=_plain) + "\n")
                 fh.flush()
                 print(f"[{model}] {i}/{len(cases)} {case.case_id:10s} steps_ok={r.steps_ok} fv={r.false_visible} "
                       f"miss={r.missed_visible} iou={r.ious} {r.latency_s:.1f}s", flush=True)
