@@ -17,7 +17,7 @@ from uavlm.interfaces import (
     WorldObject,
 )
 from uavlm.language.backends import BackendError, VlmBackend, VlmReply
-from uavlm.language.prompt import NO_FLY_TAG, build_prompt, mentioned, names_of
+from uavlm.language.prompt import NO_FLY_TAG, build_prompt, mentioned, mission_verb
 from uavlm.language.schema import UNKNOWN_OBJECT, VlmOutput, VlmOutputError, parse_vlm_output
 
 SOURCE = "M03-M05"
@@ -61,6 +61,7 @@ class CallRecord:
     fixed_phase: Optional[str] = None  # e.g. "transit -> return" when only the return step was left
     dropped_completed: list[str] = field(default_factory=list)  # finished steps the model repeated
     removed_notes: list[str] = field(default_factory=list)  # uncertainties about no-fly zones the mission did not ask for
+    dropped_steps: list[str] = field(default_factory=list)  # goto/observe steps to objects not in the map or not named in the mission
     claim_bboxes: dict[str, tuple[float, float, float, float]] = field(default_factory=dict)  # claim_id -> pixel bbox in the camera image (until interface/claim-bbox)
 
 
@@ -114,11 +115,12 @@ class VlmSceneInterpreter:
             record.attempts.append(reply)
             try:
                 output = parse_vlm_output(reply.text)
+                output, record.dropped_steps = self._drop_unplannable(output, world, mission.text)
                 self._check_ids(output, world)
-                self._check_named(output, world, mission.text)
+                self._check_verbs(output, world, mission.text)
                 output = self._drop_completed(output, world)
                 output = self._merge_redundant_goto(output, world)
-                output = self._fix_return_phase(output)
+                output = self._fix_return_phase(output, steps_dropped=bool(record.dropped_steps))
                 self._check_steps(output, world)
                 output = self._filter_no_fly_notes(output, world, mission.text)
                 break
@@ -190,18 +192,42 @@ class VlmSceneInterpreter:
             kept.append(g)
         return output.model_copy(update={"subgoals": kept}) if len(kept) != len(output.subgoals) else output
 
-    def _check_named(self, output: VlmOutput, world: WorldMap, mission_text: str) -> None:
-        """Berra, 2026-12-21 (A2): a goto/observe target must be named in the mission (name or alias), so the model
-        cannot swap a missing target for another object (found: 'Hangarı gözlemle' -> observe depot)."""
-        unnamed = []
+    def _drop_unplannable(self, output: VlmOutput, world: WorldMap, mission_text: str) -> tuple[VlmOutput, list[str]]:
+        """Berra, 2026-12-22 (A2): a goto/observe step whose target is not in the map, or is not named in the mission
+        (name or alias), is removed by code and noted in uncertainties instead of re-asking the model
+        (found: 'Hangarı gözlemle' -> 'observe depot', then 'observe hangar' -> stale)."""
+        kept, dropped, notes = [], [], []
+        for g in output.subgoals:
+            if g.kind in ("goto", "observe"):
+                obj = self._resolve(world, g.target)
+                if obj is None:
+                    dropped.append(f"{g.kind} {g.target}")
+                    notes.append(f"{g.target} haritada yok; adım çıkarıldı.")
+                    continue
+                if not mentioned(obj, mission_text):
+                    dropped.append(f"{g.kind} {obj.object_id}")
+                    notes.append(f"{obj.name} görevde geçmiyor; adım çıkarıldı.")
+                    continue
+            kept.append(g)
+        if not dropped:
+            return output, []
+        return output.model_copy(update={"subgoals": kept, "uncertainties": output.uncertainties + notes}), dropped
+
+    def _check_verbs(self, output: VlmOutput, world: WorldMap, mission_text: str) -> None:
+        """Berra, 2026-12-22 (A2): if the mission says to observe an object, a plain goto to it is rejected and the
+        model re-asked (found: 'Kulenin üzerinden geç, sonra depoyu gözlemle' -> 'goto depot')."""
+        observed = {getattr(self._resolve(world, g.target), "object_id", None) for g in output.subgoals
+                    if g.kind == "observe"}
+        wrong = []
         for g in output.subgoals:
             obj = self._resolve(world, g.target)
-            if g.kind in ("goto", "observe") and obj is not None and not mentioned(obj, mission_text):
-                unnamed.append(f"{obj.object_id} ({', '.join(names_of(obj))})")
-        if unnamed:
+            if g.kind == "goto" and obj is not None and obj.object_id not in observed \
+                    and mission_verb(obj, mission_text) == "observe":
+                wrong.append(obj.object_id)
+        if wrong:
             raise VlmOutputError(
-                f"the mission does not name {'; '.join(unnamed)}. Plan only steps the mission asks for; "
-                "if a mission target is not in the map, leave that step out and name it in uncertainties"
+                f"the mission asks to OBSERVE {', '.join(wrong)}, not just fly there: use kind 'observe' for it "
+                "and keep the mission's verb for every step"
             )
 
     def _filter_no_fly_notes(self, output: VlmOutput, world: WorldMap, mission_text: str) -> VlmOutput:
@@ -229,14 +255,16 @@ class VlmSceneInterpreter:
             kept.append(g)
         return output.model_copy(update={"subgoals": kept}) if len(kept) != len(output.subgoals) else output
 
-    def _fix_return_phase(self, output: VlmOutput) -> VlmOutput:
+    def _fix_return_phase(self, output: VlmOutput, steps_dropped: bool = False) -> VlmOutput:
         """Berra, 2026-12-21: if only 'return' is left, the phase can only be 'return'; fix it instead of re-asking.
         Only when some step is really completed: with nothing done, a lone 'return' means the model skipped steps
         (Qwen 9B failure) and must stay an error."""
         lone_return = [g.kind for g in output.subgoals] == ["return"]
         # Berra, 2026-12-21 (A2): transit/search + lone return is always fixed (e.g. mission "Eve dön");
         # observe + lone return is only fixed when steps are really completed (else it is the Qwen 9B skip error).
-        if lone_return and (output.phase in ("transit", "search") or (output.phase == "observe" and self._completed)):
+        # Berra, 2026-12-22: also when code dropped the other steps (_drop_unplannable), the model skipped nothing.
+        if lone_return and (output.phase in ("transit", "search")
+                            or (output.phase == "observe" and (self._completed or steps_dropped))):
             if self.last_call is not None:
                 self.last_call.fixed_phase = f"{output.phase} -> return"
             return output.model_copy(update={"phase": "return"})

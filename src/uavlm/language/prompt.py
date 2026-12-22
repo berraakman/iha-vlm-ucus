@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from string import Template
@@ -84,6 +85,35 @@ def mentioned(obj, text: str) -> bool:  # noqa: ANN001
         if n in t or (len(n) > 3 and n[-1] in "pçtk" and n[:-1] in t):
             return True
     return False
+
+
+_OBSERVE_VERBS = ("gözlemle", "gözlem yap", "incele", "gözetle", "kontrol et", "fotoğrafla")
+_GOTO_VERBS = ("git", "geç", "uç", "ulaş", "dön", "var")
+
+
+def mention_pos(obj, text: str) -> Optional[int]:  # noqa: ANN001
+    """End index of the first mention of the object in the normalized text (same matching as mentioned())."""
+    t = normalize_tr(text)
+    ends = []
+    for name in names_of(obj):
+        n = normalize_tr(name)
+        for cand in (n, n[:-1] if len(n) > 3 and n[-1] in "pçtk" else None):
+            if cand and cand in t:
+                ends.append(t.index(cand) + len(cand))
+                break
+    return min(ends) if ends else None
+
+
+def mission_verb(obj, text: str) -> Optional[str]:  # noqa: ANN001
+    """Turkish is verb-final: the first verb after the object's mention is its verb ('depoyu ve köprüyü gözlemle'
+    -> both observe). Returns 'observe', 'goto' or None."""
+    start = mention_pos(obj, text)
+    if start is None:
+        return None
+    t = normalize_tr(text)[start:]
+    hits = [(m.start(), kind) for kind, verbs in (("observe", _OBSERVE_VERBS), ("goto", _GOTO_VERBS))
+            for m in re.finditer(r"\b(?:" + "|".join(verbs) + ")", t)]
+    return min(hits)[1] if hits else None
 
 
 def map_lines(state: VehicleState, world: WorldMap, with_looks: bool = False, with_restrictions: bool = False,

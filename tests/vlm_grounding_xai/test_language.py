@@ -128,8 +128,19 @@ def test_retry_once_with_error_then_success() -> None:
     assert plan.latency_s == pytest.approx(1.0)
 
 
-def test_unknown_map_id_is_rejected_and_retried() -> None:
-    interp, be = make([answer([("goto", "hangar")]), answer(FULL)])
+def test_unknown_map_id_step_is_dropped_with_a_note() -> None:
+    # Berra, 2026-12-22: code drops the step instead of re-asking
+    interp, be = make([answer([("goto", "hangar"), *FULL])])
+    plan = run(interp)
+    rec = interp.last_call
+    assert len(be.users) == 1 and rec is not None and rec.dropped_steps == ["goto hangar"]
+    assert [g.kind.value for g in plan.subgoals] == ["observe", "goto", "return"]
+    assert "hangar haritada yok; adım çıkarıldı." in plan.uncertainties
+
+
+def test_unknown_map_id_in_claim_is_still_rejected() -> None:
+    bad = answer(FULL, [{"object": "hangar", "relation": "not_visible", "confidence": 0.9}])
+    interp, be = make([bad, answer(FULL)])
     run(interp)
     assert "unknown map object" in be.users[1] and "depot" in be.users[1]
 
@@ -264,10 +275,11 @@ def test_repeated_finished_step_is_dropped_before_phase_check() -> None:
 
 
 def test_no_fly_target_is_rejected_and_retried() -> None:
-    interp, be = make([answer([("goto", "tower"), *FULL]), answer(FULL)])
-    plan = run(interp)
+    ok = [("observe", "depot"), ("return", "home")]
+    interp, be = make([answer([("observe", "tower"), *ok]), answer(ok)])
+    plan = run_m(interp, "Kuleyi incele, depoyu gözlemle ve eve dön.")
     assert "NO-FLY ZONE" in be.users[1]
-    assert [g.kind.value for g in plan.subgoals] == ["observe", "goto", "return"]
+    assert [g.kind.value for g in plan.subgoals] == ["observe", "return"]
 
 
 def test_v4_marks_no_fly_and_has_missing_target_rule() -> None:
@@ -299,12 +311,42 @@ def test_mentioned_handles_turkish_suffixes_softening_and_dotted_i() -> None:
     assert mentioned(tree, "Ağacı incele")  # ç -> c softening
 
 
-def test_target_not_named_in_mission_is_rejected() -> None:
-    # A2 finding: 'Hangarı gözlemle' -> model observed the depot instead
-    interp, be = make([answer([("observe", "depot"), ("return", "home")]), answer([("return", "home")])])
+def test_target_not_named_in_mission_is_dropped() -> None:
+    # A2 finding: 'Hangarı gözlemle' -> model observed the depot instead; code drops it (Berra, 2026-12-22)
+    interp, be = make([answer([("observe", "depot"), ("return", "home")], phase="observe")])
     plan = run_m(interp, "Hangarı gözlemle, sonra eve dön.")
-    assert "does not name depot" in be.users[1]
-    assert [g.kind.value for g in plan.subgoals] == ["return"] and plan.phase == "return"  # lone return fixed
+    rec = interp.last_call
+    assert len(be.users) == 1 and rec is not None and rec.dropped_steps == ["observe depot"]
+    assert [g.kind.value for g in plan.subgoals] == ["return"]
+    assert plan.phase == "return" and rec.fixed_phase == "observe -> return"  # nothing skipped by the model
+    assert "depo görevde geçmiyor; adım çıkarıldı." in plan.uncertainties
+
+
+def test_mission_verb_follows_turkish_verb_final_order() -> None:
+    from uavlm.language.prompt import mission_verb
+
+    w = demo_world()
+    depot, bridge, home, tower = (w.find(i) for i in ("depot", "bridge", "home", "tower"))
+    assert mission_verb(depot, DEFAULT_MISSION.text) == "observe"
+    assert mission_verb(bridge, DEFAULT_MISSION.text) == "goto" and mission_verb(home, DEFAULT_MISSION.text) == "goto"
+    assert mission_verb(bridge, "Depoyu ve köprüyü gözlemle.") == "observe"
+    assert mission_verb(tower, "Kulenin üzerinden geç, sonra depoyu gözlemle.") == "goto"
+    assert mission_verb(depot, "Kulenin üzerinden geç, sonra depoyu gözlemle.") == "observe"
+    assert mission_verb(depot, "Eve dön.") is None
+
+
+def test_goto_for_an_observe_target_is_rejected_and_retried() -> None:
+    # A2 finding (nofly1): 'depoyu gözlemle' -> 'goto depot'
+    interp, be = make([answer([("goto", "depot")]), answer([("observe", "depot")])])
+    plan = run_m(interp, "Kulenin üzerinden geç, sonra depoyu gözlemle.")
+    assert "OBSERVE depot" in be.users[1]
+    assert [g.kind.value for g in plan.subgoals] == ["observe"]
+
+
+def test_goto_before_observe_of_same_target_is_not_a_verb_error() -> None:
+    interp, be = make([answer([("goto", "depot"), ("observe", "depot"), ("goto", "bridge"), ("return", "home")])])
+    plan = run(interp)
+    assert len(be.users) == 1 and [g.kind.value for g in plan.subgoals] == ["observe", "goto", "return"]
 
 
 def test_alias_counts_as_named() -> None:

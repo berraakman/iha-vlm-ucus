@@ -128,6 +128,7 @@ class CaseResult:
     dropped_completed: list[str] = field(default_factory=list)
     uncertainties: list[str] = field(default_factory=list)
     removed_notes: list[str] = field(default_factory=list)
+    dropped_steps: list[str] = field(default_factory=list)
     flag_ok: Optional[bool] = None  # case expects an uncertainty about a missing / no-fly target
 
 
@@ -198,6 +199,7 @@ def run_case(interp: VlmSceneInterpreter, case: BenchCase, world: WorldMap) -> C
     res.dropped_completed = list(rec.dropped_completed)
     res.uncertainties = list(plan.uncertainties)
     res.removed_notes = list(rec.removed_notes)
+    res.dropped_steps = list(rec.dropped_steps)
     if case.flag:
         res.flag_ok = any(w in u.lower() for u in plan.uncertainties for w in case.flag)
     for c in plan.claims:
