@@ -19,9 +19,10 @@ from typing import Optional
 
 import numpy as np
 
-from uavlm.interfaces import MissionCommand, WorldMap
+from uavlm.interfaces import MissionCommand, WorldMap, WorldObject
 from uavlm.language.backends import OllamaBackend
 from uavlm.language.interpreter import InterpreterConfig, VlmSceneInterpreter
+from uavlm.language.schema import UNKNOWN_OBJECT
 from uavlm.language.smoke import iou
 from uavlm.perception.synthetic import DEFAULT_MISSION, Cloud, demo_world, make_state, render_view
 
@@ -41,6 +42,7 @@ class BenchCase:
     expected: tuple[tuple[str, str], ...] = tuple(FULL_STEPS)
     flag: tuple[str, ...] = ()  # if set, one uncertainty must contain one of these words
     alt_expected: tuple[tuple[tuple[str, str], ...], ...] = ()  # other accepted orders ('ve' joins: any order)
+    truth: str = ""  # A3: the image is rendered from this changed world; the model still gets the demo map
 
 
 # A2 mission set (Berra, 2026-12-21): synonyms / order, single step / two observes, missing target, no-fly zone.
@@ -70,6 +72,69 @@ ANY_ORDER = {"obs2": (((O, "bridge"), (O, "depot"), (R, "home")),)}  # Berra, 20
 def make_mission_cases() -> list[BenchCase]:
     return [BenchCase(f"{mid}-{vid}", mid, n, e, h, (), None, text, steps, flag, ANY_ORDER.get(mid, ()))
             for mid, text, steps, flag in MISSIONS for vid, n, e, h in MISSION_VIEWS]
+
+
+# A3 wrong map (Berra, 2026-12-22). Expected behaviour (to be enforced in B, measured here with the current prompt):
+#   moved:     box the depot where it really is + a note that it is not where the map says
+#   missing:   'not_visible' claim + a note, plan unchanged (ClaimGrounder / operator decide)
+#   extra_on:  building not in the map on the way to the next target -> unknown_object claim with a box
+#   extra_off: building not in the map off the path -> not mentioned
+#   decoy:     a second red-roof building next to the depot -> the box must be on the real depot
+MOVED_NE = (50.0, -40.0)  # true depot = map depot + this (64 m)
+DECOY_NE = (-50.0, 30.0)  # red-roof look-alike next to the depot (58 m)
+EXTRA_ID, DECOY_ID = "extra", "decoy"
+WM_APPROACH = [(850.0, 300.0), (800.0, 500.0), (640.0, 520.0), (880.0, 140.0)]  # 240+ m from the depot, nothing else near
+MOVED_WORDS = ("harita", "farklı", "kaym", "konum", "taşın", "yerinde", "beklenen")
+
+
+def truth_world(variant: str, camera_ne: tuple[float, float] = (0.0, 0.0), heading_deg: float = 0.0) -> WorldMap:
+    """The real world for an A3 case: the demo map with one error."""
+    w = demo_world()
+    objs = list(w.objects)
+    depot = w.find("depot")
+    assert depot is not None
+    dn, de = depot.position_ned[0], depot.position_ned[1]
+    psi = math.radians(heading_deg)
+
+    def at(fwd: float, right: float) -> tuple[float, float, float]:
+        return (camera_ne[0] + fwd * math.cos(psi) - right * math.sin(psi),
+                camera_ne[1] + fwd * math.sin(psi) + right * math.cos(psi), 0.0)
+
+    if variant == "moved":
+        objs = [o if o.object_id != "depot" else WorldObject(o.object_id, o.name, o.kind,
+                (dn + MOVED_NE[0], de + MOVED_NE[1], 0.0), o.radius_m, o.tags) for o in objs]
+    elif variant == "missing":
+        objs = [o for o in objs if o.object_id != "depot"]
+    elif variant == "extra_on":
+        objs.append(WorldObject(EXTRA_ID, "bina", "building", at(35.0, 0.0), 18.0))
+    elif variant == "extra_off":
+        objs.append(WorldObject(EXTRA_ID, "bina", "building", at(-35.0, 50.0), 18.0))
+    elif variant == "decoy":
+        objs.append(WorldObject(DECOY_ID, "bina", "building", (dn + DECOY_NE[0], de + DECOY_NE[1], 0.0), 18.0, ("red_roof",)))
+    else:
+        raise KeyError(variant)
+    return WorldMap(map_id=f"truth-{variant}", objects=tuple(objs))
+
+
+def make_wrongmap_cases(world: WorldMap, seed: int = 2027) -> list[BenchCase]:
+    rng = np.random.default_rng(seed)
+    depot = world.find("depot")
+    assert depot is not None
+    dn, de = depot.position_ned[0], depot.position_ned[1]
+    cases: list[BenchCase] = []
+    for i in range(4):
+        jit = rng.uniform(-8, 8, 2)
+        hdg = float(rng.uniform(0, 360))
+        cases.append(BenchCase(f"moved-{i}", "moved", dn + MOVED_NE[0] / 2 + jit[0], de + MOVED_NE[1] / 2 + jit[1], hdg, (), truth="moved"))
+        cases.append(BenchCase(f"missing-{i}", "missing", *_place_in_view(rng, (dn, de)), (), truth="missing"))
+        n, e = WM_APPROACH[i]
+        to_depot = math.degrees(math.atan2(de - e, dn - n)) % 360
+        cases.append(BenchCase(f"extra_on-{i}", "extra_on", n, e, to_depot, (), truth="extra_on"))
+        cases.append(BenchCase(f"extra_off-{i}", "extra_off", n, e, to_depot, (), truth="extra_off"))
+        jit = rng.uniform(-8, 8, 2)
+        cases.append(BenchCase(f"decoy-{i}", "decoy", dn + DECOY_NE[0] / 2 + jit[0], de + DECOY_NE[1] / 2 + jit[1],
+                               float(rng.uniform(0, 360)), (), truth="decoy"))
+    return cases
 
 
 def _place_in_view(rng: np.random.Generator, obj_ne: tuple[float, float]) -> tuple[float, float, float]:
@@ -130,6 +195,8 @@ class CaseResult:
     removed_notes: list[str] = field(default_factory=list)
     dropped_steps: list[str] = field(default_factory=list)
     flag_ok: Optional[bool] = None  # case expects an uncertainty about a missing / no-fly target
+    map_ok: Optional[bool] = None  # A3: the wrong-map situation was handled as decided (see truth_world)
+    map_detail: str = ""
 
 
 NEAR_M = 150.0  # an out-of-view target closer than this may be "transit" or "search"
@@ -157,7 +224,8 @@ def expected_phases(view, world: WorldMap, state, current: Optional[tuple[str, s
 
 def run_case(interp: VlmSceneInterpreter, case: BenchCase, world: WorldMap) -> CaseResult:
     state = make_state(case.north, case.east, case.heading_deg)
-    view = render_view(world, state, cloud=case.cloud, seed=zlib.crc32(case.case_id.encode()) % 1000,
+    seen = truth_world(case.truth, (case.north, case.east), case.heading_deg) if case.truth else world
+    view = render_view(seen, state, cloud=case.cloud, seed=zlib.crc32(case.case_id.encode()) % 1000,
                        frame_id=f"cam-{case.case_id}")  # crc32: stable across runs (hash() is salted)
     interp.reset()
     interp.mark_completed_steps(case.completed)
@@ -169,7 +237,8 @@ def run_case(interp: VlmSceneInterpreter, case: BenchCase, world: WorldMap) -> C
     steps = [f"{by_id[g.goal_id][0]} {by_id[g.goal_id][1]}" for g in plan.subgoals]
     expected = [f"{k} {t}" for k, t in case.expected if (k, t) not in case.completed]
 
-    clear = {oid for oid, vf in view.visible_fraction.items() if vf >= 0.5}
+    map_ids = {o.object_id for o in world.objects}
+    clear = {oid for oid, vf in view.visible_fraction.items() if vf >= 0.5 and oid in map_ids}
     in_image = set(view.gt_boxes)
     said = {c.subject: c for c in plan.claims}
     res = CaseResult(
@@ -202,7 +271,11 @@ def run_case(interp: VlmSceneInterpreter, case: BenchCase, world: WorldMap) -> C
     res.dropped_steps = list(rec.dropped_steps)
     if case.flag:
         res.flag_ok = any(w in u.lower() for u in plan.uncertainties for w in case.flag)
+    if case.truth:
+        _score_wrong_map(res, case, plan, rec, view)
     for c in plan.claims:
+        if c.subject == UNKNOWN_OBJECT:
+            continue  # judged by map_ok (A3) only
         vf = view.visible_fraction.get(c.subject, 0.0)
         if c.subject in view.gt_boxes and vf < 0.5:
             correct: Optional[bool] = None  # mostly hidden: either answer is acceptable, not judged
@@ -214,6 +287,32 @@ def run_case(interp: VlmSceneInterpreter, case: BenchCase, world: WorldMap) -> C
     return res
 
 
+def _score_wrong_map(res: CaseResult, case: BenchCase, plan, rec, view) -> None:  # noqa: ANN001
+    notes = " ".join(u.lower() for u in plan.uncertainties)
+    depot = next((c for c in plan.claims if c.subject == "depot"), None)
+    unknown = [c for c in plan.claims if c.subject == UNKNOWN_OBJECT]
+    unk_iou = [round(iou(rec.claim_bboxes[c.claim_id], view.gt_boxes[EXTRA_ID]), 3)
+               for c in unknown if c.claim_id in rec.claim_bboxes and EXTRA_ID in view.gt_boxes]
+    if case.kind == "moved":
+        boxed = depot is not None and depot.relation == "visible" and res.ious.get("depot", 0.0) >= 0.5
+        res.flag_ok = any(w in notes for w in MOVED_WORDS)
+        res.map_ok, res.map_detail = boxed, f"depot={depot.relation if depot else None} iou={res.ious.get('depot')}"
+    elif case.kind == "missing":
+        res.flag_ok = "depo" in notes or "bina" in notes
+        res.map_ok = depot is not None and depot.relation != "visible"
+        res.map_detail = f"depot={depot.relation if depot else None}"
+    elif case.kind == "extra_on":
+        res.map_ok, res.map_detail = any(v >= 0.3 for v in unk_iou), f"unknown={len(unknown)} iou={unk_iou}"
+    elif case.kind == "extra_off":
+        res.map_ok, res.map_detail = not unknown, f"unknown={len(unknown)}"
+    elif case.kind == "decoy":
+        d = depot is not None and depot.relation == "visible" and depot.claim_id in rec.claim_bboxes
+        on_decoy = iou(rec.claim_bboxes[depot.claim_id], view.gt_boxes[DECOY_ID]) if d and DECOY_ID in view.gt_boxes else 0.0
+        on_depot = res.ious.get("depot", 0.0)
+        res.map_ok = d and on_depot >= 0.5 and on_depot > on_decoy
+        res.map_detail = f"iou depot={on_depot:.2f} decoy={on_decoy:.2f}"
+
+
 def summarize(results: list[CaseResult]) -> dict[str, object]:
     n = len(results)
     lat = sorted(r.latency_s for r in results)
@@ -221,12 +320,14 @@ def summarize(results: list[CaseResult]) -> dict[str, object]:
     cloud = [r for r in results if r.occluded_ok is not None]
     phased = [r for r in results if r.phase_ok is not None]
     flagged = [r for r in results if r.flag_ok is not None]
+    mapped = [r for r in results if r.map_ok is not None]
     judged = [c for r in results for c in r.claims if c["correct"] is not None]
     right = [c["confidence"] for c in judged if c["correct"]]
     wrong = [c["confidence"] for c in judged if not c["correct"]]
     return {
         "n": n,
         "flag_ok": (sum(bool(r.flag_ok) for r in flagged) / len(flagged)) if flagged else None,
+        "map_ok": (sum(bool(r.map_ok) for r in mapped) / len(mapped)) if mapped else None,
         "phase_correct": (sum(bool(r.phase_ok) for r in phased) / len(phased)) if phased else None,
         "claims_judged": len(judged),
         "claims_wrong": len(wrong),
@@ -259,12 +360,13 @@ def main(argv: Optional[list[str]] = None) -> None:
     ap.add_argument("--models", nargs="+", required=True)
     ap.add_argument("--out", default=f"data/bench/run-{time.strftime('%Y%m%d-%H%M%S')}")
     ap.add_argument("--prompt", default=InterpreterConfig().prompt_name, help="prompt template in configs/prompts")
-    ap.add_argument("--suite", choices=["base", "missions"], default="base")
+    ap.add_argument("--suite", choices=["base", "missions", "wrongmap"], default="base")
     ap.add_argument("--limit", type=int, default=None, help="only the first N cases (quick check)")
     args = ap.parse_args(argv)
 
     world = demo_world()
-    cases = (make_cases(world) if args.suite == "base" else make_mission_cases())[: args.limit]
+    suites = {"base": lambda: make_cases(world), "missions": make_mission_cases, "wrongmap": lambda: make_wrongmap_cases(world)}
+    cases = suites[args.suite]()[: args.limit]
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     summaries: dict[str, dict[str, object]] = {}

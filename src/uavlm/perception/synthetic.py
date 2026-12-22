@@ -119,9 +119,10 @@ def render_view(world: WorldMap, state: VehicleState, intrinsics: Optional[Camer
         if o.kind == "building":
             shadow = [(u + 0.25 * m2px * 6, v + 0.25 * m2px * 6) for u, v in corners]
             d.polygon(shadow, fill=(60, 70, 50))
-            d.polygon(corners, fill=(168, 58, 44) if "red_roof" in o.tags else (150, 150, 150), outline=(110, 35, 28))
+            red = "red_roof" in o.tags
+            d.polygon(corners, fill=(168, 58, 44) if red else (150, 150, 150), outline=(110, 35, 28) if red else (105, 105, 105))
             mid_a, mid_b = px(on, oe - le / 2), px(on, oe + le / 2)
-            d.line([mid_a, mid_b], fill=(120, 40, 30), width=max(1, int(1.2 * m2px)))
+            d.line([mid_a, mid_b], fill=(120, 40, 30) if red else (118, 118, 118), width=max(1, int(1.2 * m2px)))
         elif o.kind == "bridge":
             d.polygon(corners, fill=(140, 112, 80), outline=(90, 70, 50))
         elif o.kind == "home":
