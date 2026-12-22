@@ -161,6 +161,12 @@ def make_wrongmap_cases(world: WorldMap, seed: int = 2027) -> list[BenchCase]:
     return cases
 
 
+def make_quick_cases(world: WorldMap) -> list[BenchCase]:
+    """Model comparison in ~70 calls (Berra, 2026-12-23): every 2nd base case (all kinds), all missions,
+    the 20 wrong-map dev cases. Same case ids as the full suites, so bigger models can be compared from full runs."""
+    return make_cases(world)[::2] + make_mission_cases() + make_wrongmap_cases(world)[:20]
+
+
 def _place_in_view(rng: np.random.Generator, obj_ne: tuple[float, float]) -> tuple[float, float, float]:
     """Camera pose so that the object lands inside the image (nadir camera, 100 m altitude)."""
     psi = rng.uniform(0, 2 * math.pi)
@@ -404,12 +410,13 @@ def main(argv: Optional[list[str]] = None) -> None:
     ap.add_argument("--models", nargs="+", required=True)
     ap.add_argument("--out", default=f"data/bench/run-{time.strftime('%Y%m%d-%H%M%S')}")
     ap.add_argument("--prompt", default=InterpreterConfig().prompt_name, help="prompt template in configs/prompts")
-    ap.add_argument("--suite", choices=["base", "missions", "wrongmap"], default="base")
+    ap.add_argument("--suite", choices=["base", "missions", "wrongmap", "quick"], default="base")
     ap.add_argument("--limit", type=int, default=None, help="only the first N cases (quick check)")
     args = ap.parse_args(argv)
 
     world = demo_world()
-    suites = {"base": lambda: make_cases(world), "missions": make_mission_cases, "wrongmap": lambda: make_wrongmap_cases(world)}
+    suites = {"base": lambda: make_cases(world), "missions": make_mission_cases, "wrongmap": lambda: make_wrongmap_cases(world),
+              "quick": lambda: make_quick_cases(world)}
     cases = suites[args.suite]()[: args.limit]
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

@@ -1,4 +1,4 @@
-# VLM hattı: durum ve devir notu (22 Aralık 2026)
+# VLM hattı: durum ve devir notu (22–23 Aralık 2026)
 
 Bu dosya, bu branch'te çalışacak bir sonraki kodlama asistanı ve Berra için yazıldı. Önce bunu oku,
 sonra repo kökündeki kural dosyasını, `docs/roles/berra.md`, `docs/ARCHITECTURE.md` ve `docs/INTERFACES.md`'yi oku.
@@ -30,7 +30,7 @@ dondurulmuş VLM → alt hedefler ve kontrol edilebilir iddialar → iddia doğr
 | Dilara Cömert | `feature/sim-estimation-eval` | Simülasyon, EKF, MissionTracker, CommandGate, senaryolar, değerlendirme |
 
 Durum: `main` ve diğer iki branch `fa15ca4`'te (arayüzler, dokümanlar, UI iskeleti, requirements). Recep ve Dilara
-henüz kod push etmedi. Bu branch, `main`'in üstüne 19 commit içeriyor (hepsi bu dosyada anlatılan VLM işi).
+henüz kod push etmedi. Bu branch'teki bütün commit'ler bu dosyada anlatılan VLM işi.
 
 Mimari kuralları (VLM tarafını ilgilendirenler):
 - Her çıktı `Header` taşır (`msg_id`, `source`, `stamp`, `parent_ids`).
@@ -43,136 +43,158 @@ Mimari kuralları (VLM tarafını ilgilendirenler):
 - `interpreter.py`: `VlmSceneInterpreter` (M03–M05). Akış: prompt kur → backend → parse + şema →
   kod kuralları (aşağıda) → geçersizse hata mesajıyla **1 kez** tekrar sor → yine geçersizse son geçerli plan **stale** işaretli döner.
   Backend hatası/timeout'ta tekrar yok, doğrudan stale. Goal id'leri modeli değil kod verir (`(kind, target)` → sabit id).
-  `CallRecord` her çağrının izini tutar (denemeler, hatalar, birleştirilen/düşürülen adımlar, düzeltilen aşama, silinen notlar, piksel kutular).
-- `schema.py`: Pydantic şema (`phase`, `subgoals`, `claims`, `uncertainties`). Kutu **0–1000 normalize** koordinat
-  (Gemma bu formatta çok daha iyi: IoU 0.85 vs piksel 0.61); kod `norm1000_to_pixels` ile piksele çevirir.
-- `prompt.py`: şablon doldurma (`configs/prompts/scene_v*.md`, `string.Template`), harita satırları (yön + mesafe,
-  görünüş ipucu, NO-FLY işareti, takma adlar), Türkçe ad eşleme (`normalize_tr`, `mentioned`: ek toleransı,
-  p/ç/t/k yumuşaması, İ/ı), görevdeki fiil (`mission_verb`: Türkçe fiil sonda, nesneden sonraki ilk fiil).
-- `backends.py`: `OllamaBackend` (timeout 120 s, `num_predict` 1024, `OLLAMA_HOST` ortam değişkenini okur), `BackendError`.
-- `bench.py`: sabit tohumlu sentetik test setleri ve otomatik puanlama (aşağıda).
-- `demo.py`: 8 karelik uçuşu modele verip `data/demo/index.html` üretir (mavi = model kutusu, sarı = gerçek; kendini yeniler).
-- `smoke.py`: tek sahne hızlı deneme.
+  Geçerli cevaptan sonra **`_ground`** çalışır (aşağıda, C1). `CallRecord` her çağrının izini tutar (denemeler, hatalar,
+  birleştirilen/düşürülen adımlar, düzeltilen aşama, silinen notlar, `dropped_claims`, `map_notes`, piksel kutular).
+- `schema.py`: Pydantic şema (`phase`, `subgoals`, `claims`, `uncertainties`). Kutu **0–1000 normalize** koordinat;
+  kod `norm1000_to_pixels` ile piksele çevirir.
+- `prompt.py`: şablon doldurma (`configs/prompts/scene_v*.md`), harita satırları (yön + mesafe, görünüş ipucu, NO-FLY,
+  takma adlar), Türkçe ad eşleme (`normalize_tr`, `mentioned`), görevdeki fiil (`mission_verb`).
+- `backends.py`: `OllamaBackend` (temperature 0, timeout 120 s, `num_predict` 1024, `OLLAMA_HOST` okunur), `BackendError`.
+- `bench.py`: sabit tohumlu sentetik test setleri ve otomatik puanlama (Bölüm 4).
+- `demo.py`: 8 karelik uçuş → `data/demo/index.html`. `smoke.py`: tek sahne hızlı deneme.
 
-`src/uavlm/perception/synthetic.py`: yukarıdan bakan kamera ile sentetik sahne (çimen, ağaç, nehir, depo, köprü,
-iniş alanı, kule, bulut) ve kesin gerçek kutular. Kamera şimdilik **nadir ve düz** (yatış/yunuslama yok).
+`src/uavlm/grounding/projection.py` (**yeni, C1**): piksel ↔ düz zemin (NED). `attitude_rpy` radyan, ZYX
+(`Rz(yaw)·Ry(pitch)·Rx(roll)`), kamera gövdeye sabit ve aşağı bakıyor. Korumalar: irtifa ≤ 0 → None, ufka 5°'den yakın ışın
+→ None, 2000 m'den uzak → None, kamera arkası → None. İşaretler testli: +roll ayak izini sola (−E), +pitch ileri (+N) kaydırır.
+`box_footprint` kutunun yer merkezi + yarıçapı (köşe ufuk üstündeyse yarıçap None → varsayılan 30 m), `compass_tr` 8 yön Türkçe.
+
+`src/uavlm/perception/synthetic.py`: yukarıdan bakan sentetik sahne + kesin gerçek kutular. Kamera şimdilik **nadir ve düz**.
 `demo_world()`: home (`helipad_h`), depot (`red_roof`, `alias:bina`, `alias:ambar`), bridge (`over_river`), tower (`no_fly`).
 
-`configs/prompts/`: `scene_v1` … `scene_v5` (varsayılan **v5**). Testler: `tests/vlm_grounding_xai/test_language.py` (**42/42 geçiyor**).
+`configs/prompts/`: `scene_v1` … `scene_v6`. **Varsayılan v5.** v6 denendi ve elendi (Bölüm 4). Testler:
+`tests/vlm_grounding_xai/` (**58/58 geçiyor**: `test_language.py` + `test_projection.py`).
 
 ### Kod kuralları (Berra'nın kararları, çağrı içindeki sıra)
-1. `_drop_unplannable`: haritada olmayan veya görevde adı (ya da takma adı) geçmeyen hedefe giden goto/observe adımı
-   **silinir**, koddan bir not eklenir (`"hangar haritada yok; adım çıkarıldı."`). Modelin aynı adımla ilgili kendi notu silinir (sadece kodun notu kalır).
-2. `_check_ids`: iddialarda bilinmeyen nesne → tekrar sor. NO-FLY etiketli nesneye goto/observe → tekrar sor. `return` sadece home'a.
-3. `_check_verbs`: görev bir nesne için "gözlemle/incele…" diyorsa ve plan ona sadece goto yazdıysa → tekrar sor.
-4. `_drop_completed`: MissionTracker'ın bitti dediği adımlar modelce tekrarlandıysa atılır.
-5. `_merge_redundant_goto`: aynı nesnenin observe/return'ünden hemen önceki goto sessizce birleştirilir.
-6. `_fix_return_phase`: sadece "return" kaldıysa aşama "return" yapılır (transit/search'ten her zaman; observe'den
-   yalnızca gerçekten bitmiş adım varsa veya diğer adımları kod sildiyse; aksi halde bu "adım atlama" hatasıdır).
-7. `_check_steps`: aşama ilk kalan adımla uyumlu olmalı; bitmemiş adım düşürülemez; `done` ise liste boş.
-8. `_filter_no_fly_notes`: görevin istemediği yasak bölge hakkındaki notlar silinir.
-
-### Prompt v5'in ana kuralları
-Görünürlük sadece piksellerden; harita yön/mesafesi nereye bakılacağını söyler, kanıt değildir. Görevin fiili korunur
-(observe → goto yapılmaz). Eksik hedef → adım çıkarılır + not. NO-FLY → adım çıkarılır, not sadece görev o nesneyi isterse.
-"ve" = sırası serbest; "sonra/ardından/önce" = sıra sabit. Sadece görevin adını verdiği nesneler planlanır.
-unknown_object sadece uçuşu/görevi etkileyebilecek şeyler için. Gerekçeler ≤ 8 kelimelik Türkçe cümle.
+1. `_drop_unplannable`: haritada olmayan veya görevde adı geçmeyen hedefe giden goto/observe adımı **silinir**, kod notu eklenir;
+   modelin o adımla ilgili notu silinir. ⚠️ Bilinen gerileme: kod notu görevdeki asıl kelimeyi ("hangar", "benzin istasyonu")
+   içermiyor ("gas_station haritada yok"). Düzeltme planda: eksik hedefi görev metninden deterministik çıkarıp nota yaz.
+2. `_check_ids`: iddiada bilinmeyen nesne → tekrar sor. NO-FLY nesneye goto/observe → tekrar sor. `return` sadece home'a.
+3. `_check_verbs`: görev "gözlemle/incele…" diyorsa ve plan sadece goto yazdıysa → tekrar sor.
+4. `_drop_completed`, 5. `_merge_redundant_goto`, 6. `_fix_return_phase`, 7. `_check_steps`, 8. `_filter_no_fly_notes` (değişmedi).
+9. **`_ground` (yeni, 23 Ara, agy ile iki turda gözden geçirildi):** kutular bir kez yere izdüşürülür →
+   - `Claim.region_center_ne` / `region_radius_m` doluyor (sadece visible + kutu varsa).
+   - **Harita notu:** görev hedefi görünür ve haritadan `max(25 m, 1,5×yarıçap)` uzaktaysa "depo haritadaki yerinden 63 m
+     kuzeybatıda görüldü."; harita hedefi görüntünün içinde gösteriyor (içe doğru %5 kenar payı) ama model `not_visible`
+     diyorsa "Harita depo nesnesini görüş alanında gösteriyor ama görünmüyor." (`occluded` ise not yok). Güven değişmez.
+   - **Koridor:** `unknown_object` iddiası sadece uçaktan sıradaki hedefe giden koridordaysa tutulur
+     (0 ≤ boyuna ≤ mesafe + 50 m, |yanal| ≤ 60 m); değilse `dropped_claims`'e. Kamera yoksa hepsi tutulur.
 
 ## 3. Model seçimi
 
-Hoca "Qwen 3.5, frozen" demişti. Ölçümde **Gemma 4 12B (`gemma4:12b-it-q4_K_M`, 4-bit)** açık ara daha iyi çıktı ve
-Berra onunla devam etmeye karar verdi (frozen = ağırlık değişmez, sadece prompt + kod; Gemma'da da aynısı).
-**Hocaya sorulacak**: Qwen yerine Gemma kullanmak uygun mu? (henüz sorulmadı)
+Hoca "Qwen 3.5, frozen" demişti. Ana model **Gemma 4 12B (`gemma4:12b-it-q4_K_M`)**. **Hocaya sorulacak** (henüz sorulmadı).
+Küçük model karşılaştırması (23 Ara, aynı 68 sahne = `--suite quick`, hepsi v5 + yeni kod):
 
-| Model (v1 prompt, 40 sahne, M3 Pro) | Doğru adım | Gecikme p50 | Not |
+| | Gemma 4 12B | Gemma 4 e4b | Qwen 3.5 4B |
 |---|---|---|---|
-| Gemma 4 12B q4 | %97,5 | 12 s | uydurma 0 |
-| Qwen 3.5 4B | %95 | 12 s | sahne başına 0,20 uydurma |
-| Qwen 3.5 9B | %75 | 25 s | 6 timeout |
-| Gemma 4 e4b (v3) | %97 | 7 s | IoU 0,54, 9 kaçırma → elendi |
+| Plan doğru (temel / görev / yanlış harita) | 100 / 100 / 100 | 100 / 96 / 100 | 100 / 93 / 100 |
+| Aşama doğru (temel / görev / yanlış harita) | **95 / 96 / 80** | 75 / 89 / 65 | 70 / 50 / 35 |
+| Kutu IoU (temel) | **0,67** | 0,41 | 0,53 |
+| Olmayanı "gördü" (68 sahne) | **0** | **0** | 9 |
+| Yanlış harita beklenen davranış | %55 | **%60** (benzer bina 2/4) | %50 |
+| Gecikme p50 (ısınmış Mac) | 11–23 s | **7 s** | 11–13 s |
 
-## 4. Test setleri ve son sonuçlar (Gemma 4 12B q4, MacBook M3 Pro 18 GB)
+**Karar:** 12B ana model (öğretmen). e4b ikinci: hızlı, planlamada neredeyse aynı, kutuları zayıf → "P2-baseline (eğitimsiz)"
+ve kaskad adayı. Qwen 3.5 4B elendi. Bulgu: prompt + kod küçük modeli **planlamada** yaklaştırıyor, **görmede** yaklaştırmıyor.
+Not: Qwen 3.5 **9B** v5 + kodla henüz denenmedi (eskiden v1 ile %75 + 6 timeout); adil kıyas için sunucuda koşulacak.
 
-`python -m uavlm.language.bench --models <model> --suite <set> --prompt <scene_vN> --out data/bench/<ad>`
-- `base`: 40 sahne (uzak 10, depo görünür 10, depo bulut altında 8, köprü 8, eve dönüş 4), varsayılan görev.
-- `missions`: 14 görev × 2 bakış = 28 (eş anlamlı fiiller, sıra, tek adım, iki gözlem, takma ad, eksik hedef, yasak bölge).
-- `wrongmap`: 5 senaryo × 4 = 20 (depo taşınmış, depo yok, yol üstünde fazla bina, yol dışında fazla bina, benzer ikinci depo).
+## 4. Test setleri ve sonuçlar (Gemma 4 12B q4, MacBook M3 Pro 18 GB)
 
-Puanlama: adım listesi, aşama (Berra'nın kuralları: goto → transit; observe + net görünür → observe; bulut altında →
-search/observe; görüş dışı ve >150 m → transit, <150 m → transit/search; sadece dönüş → return), iddia doğruluğu,
-kutu IoU, kaçırma/uydurma, güven (Brier), not (flag_ok), yanlış harita davranışı (map_ok), gecikme.
+`python -m uavlm.language.bench --models <model> --suite <base|missions|wrongmap|quick> --prompt <scene_vN> --out data/bench/<ad>`
+- `base` 40 sahne · `missions` 14 görev × 2 = 28 · `wrongmap` 20 geliştirme + 16 **held-out** (kurallar tasarlanırken
+  kullanılmadı: depo yok + başka kırmızı bina, depo kenarda kesik, taşınmış depo bulut altında, yolun solunda bina) ·
+  `quick` 68 = temel setin yarısı + görevler + 20 wrongmap (model kıyası için).
+- Zsh notu: döngüde argümanları değişkenle bölmek çalışmaz; fonksiyon kullan (`B() { ... --suite "$1" ...; }`).
 
-| Set / sürüm | Doğru adım | İlk denemede geçerli | Stale | Aşama | Not doğru | IoU | p50 / p95 |
-|---|---|---|---|---|---|---|---|
-| base v1 | %95 | %97 | 0 | – | – | 0,71 | 12 / – s |
-| base v2 | %90 | %95 | 0 | – | – | 0,76 | |
-| base v3 | %100 | %100 | 0 | %93 | – | 0,75 | 12 / 14 s |
-| base v5 | %100 | %100 | 0 | %95 | – | 0,71 | 24 / 69 s * |
-| missions v3 | %73 | %54 | %15 | %100 | %50 | 0,79 | |
-| missions v4 | %69 | %69 | %8 | %88 | %75 | 0,77 | |
-| missions v5 | %86 | %86 | %7 | %96 | %100 | 0,81 | 11 / 28 s |
-| **missions v5 + kod kuralları** | **%100** | %93 | **0** | %96 | %100 | 0,81 | 11 / 15 s |
-| wrongmap v5 (ilk ölçüm) | %100 | %100 | 0 | %80 | %0 | 0,62 | 13 / 15 s |
+| Set / sürüm | Plan doğru | Stale | Aşama | Not doğru | IoU | p50 |
+|---|---|---|---|---|---|---|
+| base v3 | %100 | 0 | %93 | – | 0,75 | 12 s |
+| base v5 | %100 | 0 | %95 | – | 0,71 | 24 s* |
+| base v6 + yeni kod | %100 | 0 | %90 | – | 0,74 | 16 s |
+| missions v5 + kod | **%100** | **0** | %96 | %100** | 0,81 | 11 s |
+| missions v6 + yeni kod | %93 | %7 | %100 | – | 0,78 | 14 s |
 
-\* base v5 gecikmesi muhtemelen dizüstünün ısınmasından (çıktı sadece %12 uzadı); sunucuda tekrar ölçülmeli.
-base v5'te görünen nesneyi kaçırma 1 → 3 (bridge-04, bridge-07, home-00); gürültü olabilir, tekrar bakılacak.
+\* ısınmış dizüstü. ** "hangar" notu gerilemesinden önceki ölçüm.
 
-### wrongmap ayrıntısı (B adımında düzeltilecek, kararlar bekliyor)
-| Senaryo | İstenen (Berra'nın kararı) | Sonuç |
-|---|---|---|
-| Depo 64 m taşınmış | gerçek yerini kutula + "haritadakinden farklı" notu | kutu 3/4 doğru, not 0/4 |
-| Depo yok | "görünmüyor" iddiası + not, plan aynı | iddia 4/4, not 0/4 |
-| Yol üstünde fazla bina | unknown_object + kutu | **0/4** |
-| Yol dışında fazla bina | hiç bahsetme | 4/4 (ama hiç bildirmediği için anlamsız) |
-| Benzer kırmızı çatılı ikinci bina | kutu gerçek depoda | **0/4** (1 kez benzeri kutuladı, 3 kez "depo görünmüyor") |
+Yanlış harita (20 geliştirme sahnesi; "not" = harita çelişkisi notu):
 
-Model 20 sahnenin hiçbirinde not yazmadı. **Berra'ya sorulacak 3 karar** (önerilenler ilk sırada):
-1. Harita çelişkisi notunu kim yazsın: kod, C1 izdüşümünden sonra metre cinsinden (önerilen) / prompt kuralı / ikisi birden.
-2. Yol üstündeki fazla bina: prompt kuralı + örnek (önerilen) / A5 engel setine bırak / binalar bildirilmesin.
-3. Benzer bina: prompt kuralı + C1 sonrası kutunun haritaya uzaklığını kod kontrol etsin (önerilen) /
-   model tüm adayları versin, kod seçsin (şema değişir, ekiple konuşulmalı) / sadece prompt.
+| Senaryo | v5 eski kod | **v5 + yeni kod** | v6 + yeni kod |
+|---|---|---|---|
+| Depo 64 m taşınmış (kutula + not) | 3/4, not 0/4 | 3/4, **not 4/4** | 2/4, not 4/4 |
+| Depo yok ("görünmüyor" + not) | 4/4, not 0/4 | 4/4, **not 4/4** | 4/4, not 4/4 |
+| Yol üstünde haritasız bina (bildir) | 0/4 | 0/4 | 0/4 |
+| Yol dışında bina (bahsetme) | 4/4 | 4/4 | 4/4 |
+| Benzer ikinci bina (doğrusunu seç) | 0/4 | 0/4 | 0/4 |
+| Held-out 16 sahne | – | 9/16 | 9/16 |
 
-## 5. Plan ve sıradaki işler
+Held-out ayrıntı (v5 + yeni kod): kenarda kesik depo 4/4 (yanlış alarm yok); depo yok + başka kırmızı bina 1/4 (model onu
+depo sanıyor, kod "62–87 m … görüldü" diye uyarıyor); taşınmış depo bulut altında 0/4 (`occluded` yerine `not_visible`);
+yolun solunda bina 4/4. **v6** (modelden tüm haritasız binaları istemek + benzer bina kuralı) hiçbir şey kazandırmadı,
+"Kulenin üzerinden geç, sonra depoyu gözlemle" görevini iki kez stale'e düşürdü → elendi.
 
-Sıralı plan (Berra onayladı):
-- **A. Ölçümü genişlet**: A1 aşama + güven ✅, A2 görev çeşitliliği ✅, A3 yanlış harita ✅ (ölçüldü, düzeltme B'de),
-  **A4** kamera 60/100/150 m irtifa ve ±20–30° yatış (sentetik kameraya eğim desteği gerekiyor),
-  **A5** engeller (araç, vinç, duman) için unknown_object, **A6** hepsini koş ve hata listesi çıkar.
-- **B. Bulguları düzelt**: her biri için önce "prompt mu kod mu" diye sor; 40 temel sahnede gerileme kontrolü yap.
-  Bekleyenler: yukarıdaki 3 wrongmap kararı; bulut sahnelerinde aşamanın "transit" çıkması; köprüyü kaçırma (noret-b, base'deki 3 kaçırma).
-- **C. Adım 2**: C1 kutu → yer izdüşümü (eğik kamera dahil, kutu hatası metre), C2 ClaimGrounder (5 durum:
-  SUPPORTED / CONTRADICTED / UNKNOWN / CONFLICT / STALE, güven kalibrasyonu, histerezis), C3 VLM çağrı tetikleri.
-- **D. Gerçek hava görüntüleri** (hangi veri seti: Berra'ya sor).
-- **E. Gecikme**: kısa çıktı, görüntü boyutu, e4b yedek, çağrı politikası, sunucu GPU / vLLM.
-- **F. Paylaş**: test raporunu güncelle, hocaya Gemma sorusu, `interface/claim-bbox` önerisi (iddianın piksel kutusu
-  şu an sadece `CallRecord.claim_bboxes`'ta; `Claim` mesajında alan yok), push sadece onayla.
+## 5. Hocanın beklentisi (mimari dokümanından)
 
-Bilinen eksikler:
-- Güven değerleri bilgisiz (hep 0,90 / 0,95 / 1,0); kalibrasyon C2'de, zor veriyle.
-- Sentetik kamera eğimsiz; gerçek görüntüyle hiç denenmedi.
-- `Claim.region_center_ne` boş (C1 bekliyor); `CoverageProjector`, `ClaimGrounder`, `uavlm.grounding`, `uavlm.xai` henüz yok.
-- UI hâlâ sahte veriyle; FastAPI + WebSocket bağlantısı yapılmadı.
-- Gecikme 11–13 s (M3 Pro); uçuşta senkron çağrı için çok yavaş → asenkron/koşullu çağrı (E, C3).
+Sabit hız şartı yok (dokümandaki sayılar "eşik değil, açıklama"). İstenen bir **araştırma karşılaştırması**: VLM "öğretmen";
+**P0** senkron öğretmen (referans), **P1** asenkron, **P2** damıtılmış öğrenci (öğretmen çıktılarıyla eğitilmiş küçük model),
+**P3** koşullu çağrı. Her profilde **bilgi yaşı** (kullanım anı − çekim anı = kuyruk + hesap + çıkış beklemesi), görev
+tamamlama, kalibrasyon, kuyruk maliyeti ve **deadline kaçırma** raporlanır; süresi geçmiş sonuç reddedilir. İddialar ufka
+göre (şimdi, 0,5–4 s) indekslenir; doğrulama 5 durumlu (SUPPORTED/CONTRADICTED/UNKNOWN/CONFLICT/STALE) ve kalibre.
+Hızı makul ölçüde düşürmek yeterli; asıl iş ölçüm.
 
-## 6. Sunucuda çalıştırma (24 GB VRAM, Linux + CUDA)
+## 6. Onaylanan yol haritası (agy ile iki tur, 23 Ara; Berra model testlerini öne aldı)
+
+1. **Sunucu günü (24 GB):** 12B ve e4b ile `quick` + tam setler; **Qwen 3.5 9B v5 + kod** (adil kıyas); her çağrı için
+   girdi/çıktı token, toplam süre, tepe VRAM logu; 12B + e4b **aynı anda bellekte** gecikme/VRAM ölçümü; e4b düşük IoU
+   q4'ten mi diye kısa bir fp16 denemesi. Sonra **hoca onay kapısı**: öğretmen modeli, P2 damıtma kapsamı, P0 tanımı.
+2. **Sahne zenginleştirme** (profillerden ve kalibrasyondan ÖNCE): eğik kamera (roll/pitch), 60/100/150 m, hareketli
+   engeller (araç, vinç, duman), 60–180 s uzun uçuşlar. Küçük düzeltme: eksik hedef notuna görevdeki kelimeyi geri koy.
+   Gerçek veri seti metadata'sını (intrinsics + poz + harita) şimdiden seç; 10–15 karelik erken deneme.
+3. **Kontratlar + C2:** `Claim` şeması (zaman damgası, ufuk; statik bina vs hareketli engel), 5 durum öncelik tablosu
+   (CONTRADICTED = güvenilir kanıtla çelişki; CONFLICT = iki kaynak, ör. harita vs görüntü, çelişiyor), `GroundingResult →
+   seçici` kontratı + **minimal stub selector**, karar izi en baştan. Görünürlük görüntüden türetilir; sentetik bulut maskesi
+   sadece "oracle üst sınır" ablasyonu. Kalibrasyon özelliklerle (metre sapma, kapsama, görünürlük, yaş/ufuk, modeller arası
+   uyum), dev split'te fit, held-out'ta rapor. Sabit dev/test ayrımı (prompt/kural, kalibrasyon, damıtma ve rapor setleri karışmaz).
+4. **Çalışma profilleri (M16):** P0 ("senkron oracle referans" + beklerken kör uçulan mesafe), P1 (süresi geçmiş sonuç
+   reddedilir, kuyruk = en yeni kareyi yaz/eskiyi at, fallback = loiter), P2-baseline (eğitimsiz e4b), P3, **P3-cascade**
+   (aşağıda) ve kontrol grubu **P3-12B-only**. Aynı uçuşlar, aynı saat, aynı grounder/guard/seçici. Rapor: bilgi yaşı
+   p50/p95/p99, deadline kaçırma, kör mesafe, görev tamamlama, Brier/ECE, sessiz kaçırma oranı, GPU-saniye, tepe VRAM.
+5. **Gerçek P2:** öğretmen çıktılarıyla küçük modele LoRA SFT (hoca onayından sonra).
+6. **Karşı-olgusal XAI** (bir iddiayı çıkar → seçici kararı değişiyor mu?) + gerçek hava görüntüleriyle son doğrulama.
+
+### P3-cascade (Berra'nın fikri: modellerin güçlü yanlarını birleştir)
+- e4b her tetikte koşar (yeni görev, aşama değişimi, periyodik): plan + aşama + kaba iddialar.
+- 12B sadece geometri önemliyken: hedefin görüntüde olması beklenirken, harita notu çıktığında, grounder CONFLICT/STALE
+  dediğinde, kutu kenardayken. **e4b çıktısı gerekmeyen tetikler doğrudan 12B'ye gider** (sıralı gecikme yığılmasın);
+  e4b sonrası yükseltmede 12B **en yeni kareyi** işler.
+- 12B geçerli dönerse (aşama, plan, iddialar) **atomik** güncellenir; guard'dan geçmezse paket atılır.
+- İki model >25 m (yerde) anlaşmazsa: çoğunluk oyu yok → kalibrasyon özelliği + CONFLICT / güven düşüşü. e4b'nin benzer
+  bina üstünlüğü n=4 gürültü olabilir; e4b 12B'yi ezemez.
+- Riskler: e4b hedefi kaçırırsa 12B hiç tetiklenmez → seyrek periyodik 12B taraması veya hafif dedektör tetiği; e4b'nin
+  aşama hataları sahte tetik üretmesin → 2 kare onay (histerezis); e4b kutuları kötü olduğu için aşırı yükseltme →
+  yükseltme oranını ölç, e4b için eşiği biraz gevşek tut; tek GPU'da paylaşılan kilit ve bekleme `queue_wait`'e yazılır.
+
+### Berra'nın vereceği kararlar
+- **Yol üstündeki haritasız bina (0/4):** (a) hafif, eğitimsiz açık-sözlük nesne dedektörü ikinci kanıt kanalı olarak
+  eklensin mi, (b) "sadece VLM ile kapsam dışı" diye mi raporlansın?
+- Hocaya: Qwen yerine Gemma; P2 için LoRA damıtma kapsamı.
+
+## 7. Sunucuda çalıştırma (24 GB VRAM, Linux + CUDA)
 
 ```bash
 git clone <repo> && cd iha-vlm-ucus && git checkout feature/vlm-grounding-xai
 python3 -m venv .venv && source .venv/bin/activate && pip install --upgrade pip && pip install -r requirements/vlm.txt
 pip install -e .                                 # uavlm paketini kurar (src/ düzeni)
-curl -fsSL https://ollama.com/install.sh | sh    # Ollama (servis olarak başlar)
-ollama pull gemma4:12b-it-q4_K_M
-python -m pytest -q tests/vlm_grounding_xai      # 42 test geçmeli (model gerektirmez)
-python -m uavlm.language.smoke --quiet           # tek sahne, modelin cevap verdiğini görmek için
-python -m uavlm.language.bench --models gemma4:12b-it-q4_K_M --suite base     --out data/bench/srv-base
-python -m uavlm.language.bench --models gemma4:12b-it-q4_K_M --suite missions --out data/bench/srv-missions
-python -m uavlm.language.bench --models gemma4:12b-it-q4_K_M --suite wrongmap --out data/bench/srv-wrongmap
-python -m uavlm.language.demo --no-open          # data/demo/index.html
+curl -fsSL https://ollama.com/install.sh | sh
+ollama pull gemma4:12b-it-q4_K_M && ollama pull gemma4:e4b && ollama pull qwen3.5:9b-q4_K_M
+python -m pytest -q tests/vlm_grounding_xai      # 58 test geçmeli (model gerektirmez)
+python -m uavlm.language.smoke --quiet
+B() { python -m uavlm.language.bench --models "$1" --suite "$2" --out "data/bench/$3"; }
+B gemma4:12b-it-q4_K_M quick srv-quick-12b
+B gemma4:e4b            quick srv-quick-e4b
+B qwen3.5:9b-q4_K_M     quick srv-quick-qwen9b
+B gemma4:12b-it-q4_K_M base     srv-base-12b
+B gemma4:12b-it-q4_K_M missions srv-missions-12b
+B gemma4:12b-it-q4_K_M wrongmap srv-wrongmap-12b
 ```
 
-Sunucuda bakılacaklar (karar Berra'nın):
-- Aynı model ve prompt ile sonuçlar Mac'tekiyle aynı mı (doğruluk), gecikme ne kadar düştü (p50/p95)?
-- `nvidia-smi` ile VRAM kullanımı. 24 GB'a 8-bit (`gemma4:12b-it-q8_0`, ~13 GB) de sığar; daha önce "8-bit'i boşver"
-  denmişti, sunucuda tekrar gündeme gelirse Berra'ya sor.
-- Ollama başka makinedeyse: `export OLLAMA_HOST=http://<host>:11434`.
-- vLLM (E adımı) sadece Linux + CUDA'da; backend olarak henüz yazılmadı.
+Bakılacaklar: Mac'le aynı doğruluk mu, gecikme ne kadar düştü, `nvidia-smi` ile VRAM (iki model aynı anda yüklüyken de).
+Ollama başka makinedeyse `export OLLAMA_HOST=http://<host>:11434`. vLLM backend'i henüz yazılmadı.
