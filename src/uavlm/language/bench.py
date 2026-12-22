@@ -294,7 +294,7 @@ def _score_wrong_map(res: CaseResult, case: BenchCase, plan, rec, view) -> None:
     unk_iou = [round(iou(rec.claim_bboxes[c.claim_id], view.gt_boxes[EXTRA_ID]), 3)
                for c in unknown if c.claim_id in rec.claim_bboxes and EXTRA_ID in view.gt_boxes]
     if case.kind == "moved":
-        boxed = depot is not None and depot.relation == "visible" and res.ious.get("depot", 0.0) >= 0.5
+        boxed = bool(depot is not None and depot.relation == "visible" and res.ious.get("depot", 0.0) >= 0.5)
         res.flag_ok = any(w in notes for w in MOVED_WORDS)
         res.map_ok, res.map_detail = boxed, f"depot={depot.relation if depot else None} iou={res.ious.get('depot')}"
     elif case.kind == "missing":
@@ -302,15 +302,15 @@ def _score_wrong_map(res: CaseResult, case: BenchCase, plan, rec, view) -> None:
         res.map_ok = depot is not None and depot.relation != "visible"
         res.map_detail = f"depot={depot.relation if depot else None}"
     elif case.kind == "extra_on":
-        res.map_ok, res.map_detail = any(v >= 0.3 for v in unk_iou), f"unknown={len(unknown)} iou={unk_iou}"
+        res.map_ok, res.map_detail = bool(any(v >= 0.3 for v in unk_iou)), f"unknown={len(unknown)} iou={unk_iou}"
     elif case.kind == "extra_off":
         res.map_ok, res.map_detail = not unknown, f"unknown={len(unknown)}"
     elif case.kind == "decoy":
         d = depot is not None and depot.relation == "visible" and depot.claim_id in rec.claim_bboxes
         on_decoy = iou(rec.claim_bboxes[depot.claim_id], view.gt_boxes[DECOY_ID]) if d and DECOY_ID in view.gt_boxes else 0.0
         on_depot = res.ious.get("depot", 0.0)
-        res.map_ok = d and on_depot >= 0.5 and on_depot > on_decoy
-        res.map_detail = f"iou depot={on_depot:.2f} decoy={on_decoy:.2f}"
+        res.map_ok = bool(d and on_depot >= 0.5 and on_depot > on_decoy)  # iou() returns numpy floats
+        res.map_detail = f"iou depot={float(on_depot):.2f} decoy={float(on_decoy):.2f}"
 
 
 def summarize(results: list[CaseResult]) -> dict[str, object]:
