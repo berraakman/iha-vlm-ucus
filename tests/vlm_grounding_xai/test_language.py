@@ -383,3 +383,16 @@ def test_v5_map_shows_aliases_and_order_rule() -> None:
     p = build_prompt("scene_v5", DEFAULT_MISSION, v.camera, v.state, demo_world())
     assert "also called: bina, ambar" in p.user and "NO-FLY ZONE" in p.user
     assert 'joined only by "ve" (and) may be done in any order' in p.system
+
+
+def test_model_notes_about_dropped_steps_are_replaced_by_the_code_note() -> None:
+    # Berra, 2026-12-22: 'hangar haritada depo olarak tanımlanmıştır' contradicted the plan; duplicates repeated it
+    out = json.loads(answer([("observe", "depot"), ("goto", "gas_station"), ("return", "home")], phase="observe"))
+    out["uncertainties"] = ["Görevdeki hangar haritada depo olarak tanımlanmıştır.", "Benzin istasyonu haritada bulunamadı.",
+                            "Bulut köprüyü kısmen kapatıyor."]
+    interp, _ = make([json.dumps(out)])
+    plan = run_m(interp, "Hangarı gözlemle, benzin istasyonunun üzerinden geç ve köprünün yanından eve dön.")
+    rec = interp.last_call
+    assert rec is not None and len(rec.removed_notes) == 2
+    assert plan.uncertainties == ("Bulut köprüyü kısmen kapatıyor.", "depo görevde geçmiyor; adım çıkarıldı.",
+                                  "gas_station haritada yok; adım çıkarıldı.")

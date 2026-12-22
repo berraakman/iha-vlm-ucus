@@ -17,7 +17,7 @@ from uavlm.interfaces import (
     WorldObject,
 )
 from uavlm.language.backends import BackendError, VlmBackend, VlmReply
-from uavlm.language.prompt import NO_FLY_TAG, build_prompt, mentioned, mission_verb
+from uavlm.language.prompt import NO_FLY_TAG, build_prompt, mentioned, mission_verb, normalize_tr
 from uavlm.language.schema import UNKNOWN_OBJECT, VlmOutput, VlmOutputError, parse_vlm_output
 
 SOURCE = "M03-M05"
@@ -60,7 +60,7 @@ class CallRecord:
     merged_steps: list[str] = field(default_factory=list)  # goto steps folded into the following observe/return
     fixed_phase: Optional[str] = None  # e.g. "transit -> return" when only the return step was left
     dropped_completed: list[str] = field(default_factory=list)  # finished steps the model repeated
-    removed_notes: list[str] = field(default_factory=list)  # uncertainties about no-fly zones the mission did not ask for
+    removed_notes: list[str] = field(default_factory=list)  # model notes removed by code: unasked no-fly zones, dropped steps
     dropped_steps: list[str] = field(default_factory=list)  # goto/observe steps to objects not in the map or not named in the mission
     claim_bboxes: dict[str, tuple[float, float, float, float]] = field(default_factory=dict)  # claim_id -> pixel bbox in the camera image (until interface/claim-bbox)
 
@@ -115,7 +115,7 @@ class VlmSceneInterpreter:
             record.attempts.append(reply)
             try:
                 output = parse_vlm_output(reply.text)
-                output, record.dropped_steps = self._drop_unplannable(output, world, mission.text)
+                output, record.dropped_steps, record.removed_notes = self._drop_unplannable(output, world, mission.text)
                 self._check_ids(output, world)
                 self._check_verbs(output, world, mission.text)
                 output = self._drop_completed(output, world)
@@ -192,26 +192,45 @@ class VlmSceneInterpreter:
             kept.append(g)
         return output.model_copy(update={"subgoals": kept}) if len(kept) != len(output.subgoals) else output
 
-    def _drop_unplannable(self, output: VlmOutput, world: WorldMap, mission_text: str) -> tuple[VlmOutput, list[str]]:
+    def _drop_unplannable(
+        self, output: VlmOutput, world: WorldMap, mission_text: str
+    ) -> tuple[VlmOutput, list[str], list[str]]:
         """Berra, 2026-12-22 (A2): a goto/observe step whose target is not in the map, or is not named in the mission
         (name or alias), is removed by code and noted in uncertainties instead of re-asking the model
         (found: 'Hangarı gözlemle' -> 'observe depot', then 'observe hangar' -> stale)."""
         kept, dropped, notes = [], [], []
+        dropped_objs: list[WorldObject] = []
+        unknown: list[str] = []
         for g in output.subgoals:
             if g.kind in ("goto", "observe"):
                 obj = self._resolve(world, g.target)
                 if obj is None:
                     dropped.append(f"{g.kind} {g.target}")
+                    unknown.append(g.target)
                     notes.append(f"{g.target} haritada yok; adım çıkarıldı.")
                     continue
                 if not mentioned(obj, mission_text):
                     dropped.append(f"{g.kind} {obj.object_id}")
+                    dropped_objs.append(obj)
                     notes.append(f"{obj.name} görevde geçmiyor; adım çıkarıldı.")
                     continue
             kept.append(g)
         if not dropped:
-            return output, []
-        return output.model_copy(update={"subgoals": kept, "uncertainties": output.uncertainties + notes}), dropped
+            return output, [], []
+
+        def contradicts(note: str) -> bool:
+            """Berra, 2026-12-22: only the code's note stays; the model's own note about a dropped step either
+            contradicts the plan ('hangar haritada depo olarak tanımlanmıştır') or repeats the code's note."""
+            low = normalize_tr(note)
+            if any(mentioned(o, note) or o.object_id in low for o in dropped_objs):
+                return True
+            if unknown and ("harita" in low or any(u.lower().replace("_", " ") in low for u in unknown)):
+                return True
+            return False
+
+        model_notes = [u for u in output.uncertainties if not contradicts(u)]
+        removed = [u for u in output.uncertainties if contradicts(u)]
+        return output.model_copy(update={"subgoals": kept, "uncertainties": model_notes + notes}), dropped, removed
 
     def _check_verbs(self, output: VlmOutput, world: WorldMap, mission_text: str) -> None:
         """Berra, 2026-12-22 (A2): if the mission says to observe an object, a plain goto to it is rejected and the
