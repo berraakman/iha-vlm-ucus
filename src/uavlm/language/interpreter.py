@@ -6,6 +6,7 @@ Goal ids are assigned here, never by the model: (kind, target) pairs keep their 
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field, replace
 from typing import Iterable, Optional
 
@@ -16,6 +17,7 @@ from uavlm.interfaces import (
     CameraFrame, Claim, Header, MissionCommand, SemanticPlan, SubGoal, SubGoalKind, VehicleState, WorldMap,
     WorldObject,
 )
+from uavlm.grounding.projection import box_footprint, compass_tr, ground_to_pixel, in_image
 from uavlm.language.backends import BackendError, VlmBackend, VlmReply
 from uavlm.language.prompt import NO_FLY_TAG, build_prompt, mentioned, mission_verb, normalize_tr
 from uavlm.language.schema import UNKNOWN_OBJECT, VlmOutput, VlmOutputError, parse_vlm_output
@@ -46,6 +48,10 @@ class InterpreterConfig:
     observe_duration_s: float = 4.0
     claim_radius_m: float = 30.0  # until bbox projection gives a real footprint size
     max_image_side: Optional[int] = None  # downscale the copy sent to the VLM (bbox is 0..1000, size-independent)
+    map_shift_min_m: float = 25.0  # a visible target this far (or 1.5 x its radius) from the map position gets a note
+    map_margin: float = 0.05  # inward image margin for "the map shows it in view but it is not visible"
+    corridor_half_width_m: float = 60.0  # unknown_object kept only inside this corridor to the next target
+    corridor_overshoot_m: float = 50.0
 
 
 @dataclass
@@ -62,6 +68,8 @@ class CallRecord:
     dropped_completed: list[str] = field(default_factory=list)  # finished steps the model repeated
     removed_notes: list[str] = field(default_factory=list)  # model notes removed by code: unasked no-fly zones, dropped steps
     dropped_steps: list[str] = field(default_factory=list)  # goto/observe steps to objects not in the map or not named in the mission
+    dropped_claims: list[str] = field(default_factory=list)  # unknown_object claims off the path to the next target
+    map_notes: list[str] = field(default_factory=list)  # code notes: map position vs what the camera saw
     claim_bboxes: dict[str, tuple[float, float, float, float]] = field(default_factory=dict)  # claim_id -> pixel bbox in the camera image (until interface/claim-bbox)
 
 
@@ -139,10 +147,66 @@ class VlmSceneInterpreter:
             record.stale = True
             plan = self._stale_plan(header, mission, latency, record.errors)
         else:
+            output, footprints = self._ground(output, camera, state, world, record)
             record.output = output
-            plan = self._to_plan(output, header, mission, camera, world, latency, record)
+            plan = self._to_plan(output, header, mission, camera, world, latency, record, footprints)
             self._last_plan = plan
         return plan
+
+    # ------------------------------------------------------------------ grounding (C1, Berra 2026-12-23, reviewed)
+    def _ground(
+        self, output: VlmOutput, camera: Optional[CameraFrame], state: VehicleState, world: WorldMap, record: CallRecord
+    ) -> tuple[VlmOutput, list[tuple[Optional[tuple[float, float]], Optional[float]]]]:
+        """Project claim boxes to the ground once, then (1) keep unknown_object claims only on the path to the next
+        target and (2) add code notes when a target is not where the map says. Confidence is never changed here."""
+        if camera is None:
+            return output, [(None, None)] * len(output.claims)
+        k = camera.intrinsics
+        prints = [box_footprint(norm1000_to_pixels(c.bbox, k.width, k.height), camera) if c.bbox is not None else (None, None)
+                  for c in output.claims]
+        targets = [self._resolve(world, g.target) for g in output.subgoals]
+        nxt = targets[0] if targets else None
+        kept, kept_prints = [], []
+        for c, fp in zip(output.claims, prints):
+            if c.object == UNKNOWN_OBJECT and not self._on_path(fp[0], state, nxt):
+                record.dropped_claims.append(f"unknown_object at {fp[0] and tuple(round(x) for x in fp[0])}")
+                continue
+            kept.append(c)
+            kept_prints.append(fp)
+        notes: list[str] = []
+        seen: set[str] = set()
+        target_ids = {o.object_id for o in targets if o is not None}
+        for c, (centre, _) in zip(kept, kept_prints):
+            obj = None if c.object == UNKNOWN_OBJECT else self._resolve(world, c.object)
+            if obj is None or obj.object_id not in target_ids or obj.object_id in seen:
+                continue
+            seen.add(obj.object_id)
+            mn, me = obj.position_ned[0], obj.position_ned[1]
+            if c.relation == "visible" and centre is not None:
+                dn, de = centre[0] - mn, centre[1] - me
+                d = math.hypot(dn, de)
+                if d > max(self.config.map_shift_min_m, 1.5 * obj.radius_m):
+                    notes.append(f"{obj.name} haritadaki yerinden {d:.0f} m {compass_tr(dn, de)} görüldü.")
+            elif c.relation == "not_visible" and in_image(ground_to_pixel(mn, me, camera), camera, self.config.map_margin):
+                notes.append(f"Harita {obj.name} nesnesini görüş alanında gösteriyor ama görünmüyor.")
+        record.map_notes = notes
+        if len(kept) == len(output.claims) and not notes:
+            return output, prints
+        return output.model_copy(update={"claims": kept, "uncertainties": output.uncertainties + notes}), kept_prints
+
+    def _on_path(self, centre: Optional[tuple[float, float]], state: VehicleState, target: Optional[WorldObject]) -> bool:
+        """Corridor from the aircraft to the next target: 0 <= along <= dist + overshoot, |cross| <= half width."""
+        if centre is None or target is None:
+            return False
+        an, ae = state.position_ned[0], state.position_ned[1]
+        tn, te = target.position_ned[0] - an, target.position_ned[1] - ae
+        pn, pe = centre[0] - an, centre[1] - ae
+        dist = math.hypot(tn, te)
+        if dist < 1.0:  # right above the target: keep what is near it
+            return math.hypot(centre[0] - target.position_ned[0], centre[1] - target.position_ned[1]) <= self.config.corridor_half_width_m
+        un, ue = tn / dist, te / dist
+        along, cross = pn * un + pe * ue, -pn * ue + pe * un
+        return 0.0 <= along <= dist + self.config.corridor_overshoot_m and abs(cross) <= self.config.corridor_half_width_m
 
     # ------------------------------------------------------------------ helpers
     def _completed_descriptions(self, world: WorldMap) -> list[str]:
@@ -333,9 +397,13 @@ class VlmSceneInterpreter:
         world: WorldMap,
         latency: float,
         record: CallRecord,
+        footprints: Optional[list[tuple[Optional[tuple[float, float]], Optional[float]]]] = None,
     ) -> SemanticPlan:
         claims: list[Claim] = []
-        for c in out.claims:
+        for i, c in enumerate(out.claims):
+            centre, radius = footprints[i] if footprints and i < len(footprints) else (None, None)
+            if c.relation != "visible":
+                centre, radius = None, None
             self._claim_seq += 1
             obj = None if c.object == UNKNOWN_OBJECT else self._resolve(world, c.object)
             claim_id = f"c{self._claim_seq}"
@@ -344,8 +412,8 @@ class VlmSceneInterpreter:
                     claim_id=claim_id,
                     subject=obj.object_id if obj else UNKNOWN_OBJECT,
                     relation=c.relation,
-                    region_center_ne=None,  # filled after bbox -> ground projection (step 2)
-                    region_radius_m=self.config.claim_radius_m,
+                    region_center_ne=centre,  # bbox centre projected to flat ground (C1)
+                    region_radius_m=radius if radius is not None else self.config.claim_radius_m,
                     horizon_s=0.0,
                     confidence=c.confidence,
                     source_frame_id=camera.frame_id if camera else None,

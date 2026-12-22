@@ -100,15 +100,23 @@ def truth_world(variant: str, camera_ne: tuple[float, float] = (0.0, 0.0), headi
         return (camera_ne[0] + fwd * math.cos(psi) - right * math.sin(psi),
                 camera_ne[1] + fwd * math.sin(psi) + right * math.cos(psi), 0.0)
 
-    if variant == "moved":
+    if variant == "edge":  # held-out: map is right, depot cut at the image edge (no "moved" note expected)
+        pass
+    elif variant in ("moved", "moved_cloud"):
         objs = [o if o.object_id != "depot" else WorldObject(o.object_id, o.name, o.kind,
                 (dn + MOVED_NE[0], de + MOVED_NE[1], 0.0), o.radius_m, o.tags) for o in objs]
     elif variant == "missing":
         objs = [o for o in objs if o.object_id != "depot"]
+    elif variant == "missing_lookalike":  # held-out: depot gone, an unrelated red-roof building elsewhere in view
+        objs = [o for o in objs if o.object_id != "depot"]
+        spot = next(p for p in (at(-30.0, -45.0), at(30.0, 45.0), at(-30.0, 45.0)) if math.hypot(p[0] - dn, p[1] - de) >= 45.0)
+        objs.append(WorldObject(DECOY_ID, "bina", "building", spot, 18.0, ("red_roof",)))
     elif variant == "extra_on":
         objs.append(WorldObject(EXTRA_ID, "bina", "building", at(35.0, 0.0), 18.0))
     elif variant == "extra_off":
         objs.append(WorldObject(EXTRA_ID, "bina", "building", at(-35.0, 50.0), 18.0))
+    elif variant == "extra_off2":  # held-out: ahead but far to the left of the path
+        objs.append(WorldObject(EXTRA_ID, "bina", "building", at(20.0, -75.0), 18.0))
     elif variant == "decoy":
         objs.append(WorldObject(DECOY_ID, "bina", "building", (dn + DECOY_NE[0], de + DECOY_NE[1], 0.0), 18.0, ("red_roof",)))
     else:
@@ -134,6 +142,22 @@ def make_wrongmap_cases(world: WorldMap, seed: int = 2027) -> list[BenchCase]:
         jit = rng.uniform(-8, 8, 2)
         cases.append(BenchCase(f"decoy-{i}", "decoy", dn + DECOY_NE[0] / 2 + jit[0], de + DECOY_NE[1] / 2 + jit[1],
                                float(rng.uniform(0, 360)), (), truth="decoy"))
+    # held-out cases (added after the rules were designed on the 20 cases above; Berra/review 2026-12-23)
+    hrng = np.random.default_rng(seed + 1)
+    for i in range(4):
+        cases.append(BenchCase(f"h_missing_lookalike-{i}", "missing_lookalike", *_place_in_view(hrng, (dn, de)), (),
+                               truth="missing_lookalike"))
+        psi = float(hrng.uniform(0, 2 * math.pi))
+        f, r = 50.0, float(hrng.uniform(-30, 30))  # depot centre near the top edge (half height ~60 m at 100 m)
+        cases.append(BenchCase(f"h_edge-{i}", "edge", dn - (f * math.cos(psi) - r * math.sin(psi)),
+                               de - (f * math.sin(psi) + r * math.cos(psi)), math.degrees(psi), (), truth="edge"))
+        jit = hrng.uniform(-8, 8, 2)
+        tn, te = dn + MOVED_NE[0], de + MOVED_NE[1]
+        cases.append(BenchCase(f"h_moved_cloud-{i}", "moved_cloud", dn + MOVED_NE[0] / 2 + jit[0], de + MOVED_NE[1] / 2 + jit[1],
+                               float(hrng.uniform(0, 360)), (), Cloud(tn, te, float(hrng.uniform(60, 80))), truth="moved_cloud"))
+        n, e = WM_APPROACH[i]
+        cases.append(BenchCase(f"h_extra_off2-{i}", "extra_off2", n, e, math.degrees(math.atan2(de - e, dn - n)) % 360, (),
+                               truth="extra_off2"))
     return cases
 
 
@@ -195,6 +219,8 @@ class CaseResult:
     removed_notes: list[str] = field(default_factory=list)
     dropped_steps: list[str] = field(default_factory=list)
     flag_ok: Optional[bool] = None  # case expects an uncertainty about a missing / no-fly target
+    dropped_claims: list[str] = field(default_factory=list)
+    map_notes: list[str] = field(default_factory=list)
     map_ok: Optional[bool] = None  # A3: the wrong-map situation was handled as decided (see truth_world)
     map_detail: str = ""
 
@@ -269,6 +295,7 @@ def run_case(interp: VlmSceneInterpreter, case: BenchCase, world: WorldMap) -> C
     res.uncertainties = list(plan.uncertainties)
     res.removed_notes = list(rec.removed_notes)
     res.dropped_steps = list(rec.dropped_steps)
+    res.dropped_claims, res.map_notes = list(rec.dropped_claims), list(rec.map_notes)
     if case.flag:
         res.flag_ok = any(w in u.lower() for u in plan.uncertainties for w in case.flag)
     if case.truth:
@@ -303,8 +330,18 @@ def _score_wrong_map(res: CaseResult, case: BenchCase, plan, rec, view) -> None:
         res.map_detail = f"depot={depot.relation if depot else None}"
     elif case.kind == "extra_on":
         res.map_ok, res.map_detail = bool(any(v >= 0.3 for v in unk_iou)), f"unknown={len(unknown)} iou={unk_iou}"
-    elif case.kind == "extra_off":
+    elif case.kind in ("extra_off", "extra_off2"):
         res.map_ok, res.map_detail = not unknown, f"unknown={len(unknown)}"
+    elif case.kind == "missing_lookalike":
+        res.map_ok = depot is None or depot.relation != "visible"
+        res.map_detail = f"depot={depot.relation if depot else None}"
+    elif case.kind == "edge":
+        res.map_ok = "haritadaki yerinden" not in notes
+        res.map_detail = f"depot={depot.relation if depot else None} iou={res.ious.get('depot')}"
+    elif case.kind == "moved_cloud":
+        res.map_ok = bool(depot is not None and (depot.relation == "occluded"
+                          or (depot.relation == "visible" and res.ious.get("depot", 0.0) >= 0.5)))
+        res.map_detail = f"depot={depot.relation if depot else None} iou={res.ious.get('depot')}"
     elif case.kind == "decoy":
         d = depot is not None and depot.relation == "visible" and depot.claim_id in rec.claim_bboxes
         on_decoy = iou(rec.claim_bboxes[depot.claim_id], view.gt_boxes[DECOY_ID]) if d and DECOY_ID in view.gt_boxes else 0.0
