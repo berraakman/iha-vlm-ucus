@@ -177,6 +177,26 @@ Hızı makul ölçüde düşürmek yeterli; asıl iş ölçüm.
   eklensin mi, (b) "sadece VLM ile kapsam dışı" diye mi raporlansın?
 - Hocaya: Qwen yerine Gemma; P2 için LoRA damıtma kapsamı.
 
+### agy'nin onay şartları (kilitli)
+1. Sunucu gününde 12B + e4b aynı anda bellekteyken VRAM/gecikme ölçümü ve Qwen 3.5 9B kıyası tamamlanmadan hocaya gidilmez.
+2. P3-cascade'de e4b çıktısı gerektirmeyen tetikler doğrudan 12B'ye gider; cascade mutlaka P3-12B-only ile kıyaslanır.
+3. C2 ile birlikte `GroundingResult → seçici` kontratı + minimal stub selector yazılır; karar izi baştan bağlanır.
+
+## 6a. SIRADAKİ ASİSTANIN İLK GÖREVİ: planı değerlendir, öneri sun, "go" bekle
+
+Berra bu planın bağımsız bir gözle değerlendirilmesini istiyor. **Kod yazmadan önce** şunları yap:
+1. Bu dosyayı, `docs/roles/berra.md`, `docs/ARCHITECTURE.md`, `docs/INTERFACES.md` ve `src/uavlm/language/interpreter.py`,
+   `src/uavlm/grounding/projection.py`'yi oku. Testleri koş (58 geçmeli).
+2. Bölüm 6'daki yol haritasını ve P3-cascade'i değerlendir: sıra doğru mu, eksik/gereksiz adım var mı, ilk adım için
+   somut iş listesi ne (dosya, fonksiyon, test). Hocanın beklentisiyle (Bölüm 5) uyumunu kontrol et.
+3. Açık kararlar için **gerekçeli tek bir öneri** ver (seçenekleri sırala, önerdiğini işaretle):
+   - Yol üstündeki haritasız bina: (a) hafif, eğitimsiz açık-sözlük nesne dedektörü (hangisi, VRAM ne kadar) mı,
+     (b) "sadece VLM ile kapsam dışı" raporlamak mı?
+   - Sunucu gününde ilk ne koşulsun (Bölüm 7'deki sıra yeterli mi)?
+4. Berra'ya Türkçe, kısa bir özet sun: **Önerim / Neden / İlk adımda yapılacaklar / Senden onay beklediğim kararlar.**
+5. Berra **"go"** demeden kod yazma, dosya oluşturma, commit veya push yapma. "go" sonrası her adım için
+   **Ne değişti / Neden / Doğrulama** ile raporla.
+
 ## 7. Sunucuda çalıştırma (24 GB VRAM, Linux + CUDA)
 
 ```bash
