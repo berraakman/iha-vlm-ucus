@@ -9,6 +9,7 @@ venv/
 /data/
 *.jsonl
 *.pt
+!models/planning/*.pt
 *.safetensors
 *.ckpt
 # Hocanın materyali ve plan PDF'i repoya girmez

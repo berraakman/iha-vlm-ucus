@@ -34,7 +34,23 @@ from uavlm.sim.config import REPO_ROOT, SimConfig
 
 
 def models_dir() -> Path:
-    return Path(os.environ.get("UAVLM_MODELS_DIR", str(REPO_ROOT / "runs" / "models")))
+    if "UAVLM_MODELS_DIR" in os.environ:
+        return Path(os.environ["UAVLM_MODELS_DIR"])
+    local_runs = REPO_ROOT / "runs" / "models"
+    if local_runs.exists():
+        return local_runs
+    return REPO_ROOT / "models" / "planning"
+
+
+def _resolve_model_path(filename: str) -> Optional[Path]:
+    if "UAVLM_MODELS_DIR" in os.environ:
+        p = Path(os.environ["UAVLM_MODELS_DIR"]) / filename
+        return p if p.exists() else None
+    for base in (REPO_ROOT / "runs" / "models", REPO_ROOT / "models" / "planning"):
+        p = base / filename
+        if p.exists():
+            return p
+    return None
 
 
 @lru_cache(maxsize=8)
@@ -64,11 +80,10 @@ def _planning_modules(
     condition: Optional[dict[str, Any]] = None,
 ) -> ModuleSet:
     del condition
-    mdir = models_dir()
-
     fm_gen: Optional[FlowMatchingTrajectoryGenerator] = None
     if enable_flow_matching or flow_only:
-        loaded_fm = _cached_model("flow_matching", str(mdir / "flow_matching.pt"))
+        fm_p = _resolve_model_path("flow_matching.pt")
+        loaded_fm = _cached_model("flow_matching", str(fm_p)) if fm_p is not None else None
         fm_gen = loaded_fm if loaded_fm is not None else FlowMatchingTrajectoryGenerator()
 
     if flow_only:
@@ -84,13 +99,16 @@ def _planning_modules(
     if selector_kind == "rule":
         selector: Any = RuleBasedSelector()
     elif selector_kind == "supervised":
-        model = _cached_model("supervised", str(mdir / "selector_supervised.pt"))
+        sup_p = _resolve_model_path("selector_supervised.pt")
+        model = _cached_model("supervised", str(sup_p)) if sup_p is not None else None
         selector = LearnedPolicySelector(model, policy_name="supervised_mlp")
     elif selector_kind == "ppo":
-        model = _cached_model("ppo", str(mdir / "selector_ppo.zip"))
+        ppo_p = _resolve_model_path("selector_ppo.zip")
+        model = _cached_model("ppo", str(ppo_p)) if ppo_p is not None else None
         selector = LearnedPolicySelector(model, policy_name="recurrent_ppo")
     elif selector_kind == "cvar_ppo":
-        model = _cached_model("ppo", str(mdir / "selector_cvar_ppo.zip"))
+        cvar_p = _resolve_model_path("selector_cvar_ppo.zip")
+        model = _cached_model("ppo", str(cvar_p)) if cvar_p is not None else None
         selector = LearnedPolicySelector(model, policy_name="cvar_ppo")
     else:
         raise ValueError(f"unknown selector_kind: {selector_kind}")

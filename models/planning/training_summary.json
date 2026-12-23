@@ -1,0 +1,35 @@
+{
+  "seed": 42,
+  "scenarios": [
+    "depo_gozlem",
+    "alan_tarama",
+    "waypoints_manual"
+  ],
+  "supervised": {
+    "samples": 3976,
+    "final_loss": 0.3886,
+    "train_accuracy": 0.8149,
+    "wall_s": 22.49,
+    "path": "models/planning/selector_supervised.pt"
+  },
+  "ppo": {
+    "timesteps": 8192,
+    "cvar_weight": 0.0,
+    "wall_s": 84.04,
+    "path": "models/planning/selector_ppo.zip"
+  },
+  "cvar_ppo": {
+    "timesteps": 8192,
+    "alpha": 0.1,
+    "cvar_weight": 0.8,
+    "wall_s": 83.9,
+    "path": "models/planning/selector_cvar_ppo.zip"
+  },
+  "flow_matching": {
+    "samples": 9427,
+    "final_loss": 0.09501,
+    "epochs": 120,
+    "wall_s": 25.13,
+    "path": "models/planning/flow_matching.pt"
+  }
+}
