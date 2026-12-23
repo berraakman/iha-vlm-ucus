@@ -29,8 +29,55 @@ dondurulmuş VLM → alt hedefler ve kontrol edilebilir iddialar → iddia doğr
 | **Berra Akman** | `feature/vlm-grounding-xai` | **VLM (SceneInterpreter), CoverageProjector, ClaimGrounder, VLM çağrı profilleri, XAI, görev ekranı (`ui/`)** |
 | Dilara Cömert | `feature/sim-estimation-eval` | Simülasyon, EKF, MissionTracker, CommandGate, senaryolar, değerlendirme |
 
-Durum: `main` ve diğer iki branch `fa15ca4`'te (arayüzler, dokümanlar, UI iskeleti, requirements). Recep ve Dilara
-henüz kod push etmedi. Bu branch'teki bütün commit'ler bu dosyada anlatılan VLM işi.
+Durum (23 Ara): VLM işi ile Dilara'nın simülasyonu (`feature/sim-estimation-eval` @ `ab55b09`) birleştirildi ve Berra'nın
+isteğiyle `main`'e alındı. Recep'in branch'inde henüz kod yok. **Güncel durum Bölüm 1a'da**; sonraki bölümlerdeki eski
+ölçümler tarihçe olarak duruyor.
+
+## 1a. Birleşme sonrası güncel durum (23 Aralık 2026)
+
+**VLM tarafı**
+- `interpreter.py`: gözlem yarıçapı 150 m (40 ve 100 m'de uçak hedefte yeterince kalamıyordu), yer hedeflerine 100 m
+  irtifa; adıma yalnız haritayla uyumlu `visible` iddialar bağlanır. Görevdeki bir hedef planda yoksa tekrar sorulur
+  (kod adım eklemez); haritada olmayan hedefin notu görevdeki kelimeyi içerir; görev değişince durum sıfırlanır.
+- `backends.py`: `num_ctx` yalnız ayarlanırsa gönderilir.
+- `scene_v7`: v5 + kameranın gerçek yönünü anlatan satır. Simülatör yöntemleri v7, `InterpreterConfig` varsayılanı v5.
+- `perception/coverage.py` (M02): ayak izi, görünmesi beklenen nesneler, açık görüş oranı. Bulut testi yalnız sentetik görüntüye uygun.
+- `grounding/grounder.py` (M06): 5 durum, öncelik STALE > UNKNOWN > CONTRADICTED > CONFLICT > SUPPORTED; `calibration.py` ölçülmüş güven.
+- `language/profiles.py` (M16): P0, P1, P3; gecikme simülasyon zamanına yansır, süresi geçen cevap reddedilir. P2 ve cascade yok.
+- `xai/` : karar izi (M17), karşı-olgusal analiz (M18). Gerçek seçici gelene kadar `ClaimAwareSelector` yedeği.
+- `language/methods.py`: `VLM-P0`, `VLM-P1`, `VLM-P3`, `VLM-P1-no-grounding`. Çalıştırma: `python scripts/run_mission.py --method VLM-P1`
+  (`OLLAMA_HOST`, `UAVLM_MODEL` okunur).
+
+**Dilara'nın alanında yapılan değişiklikler (Dilara'nın gözden geçirmesi bekleniyor)**
+- `mission_tracker.py`: bir planda eksik kalıp geri gelen hedef yeniden uçulur (önceden kalıcı atlanıyordu).
+- `loop.py`: biten adımlar VLM'e bildirilir, durumlu modüller uçuş başında sıfırlanır, aynı plan ize bir kez yazılır,
+  kamera karesi `SensorFrame`'e bağlanır.
+- `simulator.py`: `CameraFrame` pozu gerçek değil ölçülen poz. `depo_gozlem.yaml`: depo takma adları. VLM yöntemleri 640×480 görüntü kullanır.
+
+**Sunucu ölçümleri** (104 sahne, v5, düzeltmelerden önce)
+
+| | Gemma 4 12B | Qwen 3.5 9B | Gemma 4 e4b |
+|---|---|---|---|
+| Plan doğru (104) | **103** | 93 | **103** |
+| Aşama doğru (103) | **90** | 74 | 71 |
+| Kutu IoU | **0,88** | 0,72 | 0,65 |
+| Yanlış haritayı fark etme (36) | 20 | **25** | 19 |
+| Gecikme p50 | 7,5 s | 11,9 s | **5,5 s** |
+
+12B, düzeltmelerden sonra v5 → v7: plan 103 → 102, aşama 90 → 88, yanlış harita 20 → 20. Eğik kamera (16 görüntü): depo
+v5'te 2, v7'de 12 karede görüldü. Güven (held-out, 44 iddia) Brier: model 0,106, doğrulama 0,030; CONTRADICTED, UNKNOWN ve
+STALE değerleri ölçüm değil varsayım.
+
+Gerçek 12B ile uçuş (`depo_gozlem`, birer koşu): P1 ve P3 görevi 102 s'de bitirdi; 15'e karşı 5 model çağrısı; bayat iddia %43'e karşı %73.
+
+**Testler:** `tests/vlm_grounding_xai` 130, `tests/sim_estimation_eval` 31; model gerektirmez.
+
+**Açık kalanlar**
+1. B0 planlayıcısı yasak bölgeden kaçınmıyor (gerçek uçuşlarda 2,8 s ihlal); Recep'in planlayıcısı bekleniyor.
+2. Model depoya bakarken aşamayı `observe` yazmıyor (eğik kamerada 0/16); görev takibi buna bağlı değil.
+3. Yanlış harita 16/36 sahnede fark edilmiyor; yol üstündeki haritasız bina 0/4.
+4. İddialarda ufuk (`horizon_s`) hep 0; `GroundedClaim` konum taşımıyor (arayüz değişikliği gerekir).
+5. Hocaya sorulacak: Qwen yerine Gemma; JSBSim/ArduPilot yerine kendi 6DOF uçuş modeli.
 
 Mimari kuralları (VLM tarafını ilgilendirenler):
 - Her çıktı `Header` taşır (`msg_id`, `source`, `stamp`, `parent_ids`).
@@ -62,12 +109,11 @@ Mimari kuralları (VLM tarafını ilgilendirenler):
 `demo_world()`: home (`helipad_h`), depot (`red_roof`, `alias:bina`, `alias:ambar`), bridge (`over_river`), tower (`no_fly`).
 
 `configs/prompts/`: `scene_v1` … `scene_v6`. **Varsayılan v5.** v6 denendi ve elendi (Bölüm 4). Testler:
-`tests/vlm_grounding_xai/` (**58/58 geçiyor**: `test_language.py` + `test_projection.py`).
+`tests/vlm_grounding_xai/` (güncel sayı Bölüm 1a'da).
 
 ### Kod kuralları (Berra'nın kararları, çağrı içindeki sıra)
 1. `_drop_unplannable`: haritada olmayan veya görevde adı geçmeyen hedefe giden goto/observe adımı **silinir**, kod notu eklenir;
-   modelin o adımla ilgili notu silinir. ⚠️ Bilinen gerileme: kod notu görevdeki asıl kelimeyi ("hangar", "benzin istasyonu")
-   içermiyor ("gas_station haritada yok"). Düzeltme planda: eksik hedefi görev metninden deterministik çıkarıp nota yaz.
+   modelin o adımla ilgili notu silinir. Kod notu görevdeki asıl kelimeyi içerir (eski gerileme düzeltildi).
 2. `_check_ids`: iddiada bilinmeyen nesne → tekrar sor. NO-FLY nesneye goto/observe → tekrar sor. `return` sadece home'a.
 3. `_check_verbs`: görev "gözlemle/incele…" diyorsa ve plan sadece goto yazdıysa → tekrar sor.
 4. `_drop_completed`, 5. `_merge_redundant_goto`, 6. `_fix_return_phase`, 7. `_check_steps`, 8. `_filter_no_fly_notes` (değişmedi).
@@ -95,7 +141,7 @@ Küçük model karşılaştırması (23 Ara, aynı 68 sahne = `--suite quick`, h
 
 **Karar:** 12B ana model (öğretmen). e4b ikinci: hızlı, planlamada neredeyse aynı, kutuları zayıf → "P2-baseline (eğitimsiz)"
 ve kaskad adayı. Qwen 3.5 4B elendi. Bulgu: prompt + kod küçük modeli **planlamada** yaklaştırıyor, **görmede** yaklaştırmıyor.
-Not: Qwen 3.5 **9B** v5 + kodla henüz denenmedi (eskiden v1 ile %75 + 6 timeout); adil kıyas için sunucuda koşulacak.
+Qwen 3.5 **9B** sunucuda v5 + kodla ölçüldü: Bölüm 1a.
 
 ## 4. Test setleri ve sonuçlar (Gemma 4 12B q4, MacBook M3 Pro 18 GB)
 
@@ -142,6 +188,9 @@ Hızı makul ölçüde düşürmek yeterli; asıl iş ölçüm.
 
 ## 6. Onaylanan yol haritası (agy ile iki tur, 23 Ara; Berra model testlerini öne aldı)
 
+Yapılan kısımlar Bölüm 1a'da: model kıyası, eğik kamera, C2, P0/P1/P3, karşı-olgusal XAI. Kalanlar: aynı anda bellekte
+VRAM ölçümü, sahne zenginleştirme, P2, P3-cascade, gerçek görüntüler.
+
 1. **Sunucu günü (24 GB):** 12B ve e4b ile `quick` + tam setler; **Qwen 3.5 9B v5 + kod** (adil kıyas); her çağrı için
    girdi/çıktı token, toplam süre, tepe VRAM logu; 12B + e4b **aynı anda bellekte** gecikme/VRAM ölçümü; e4b düşük IoU
    q4'ten mi diye kısa bir fp16 denemesi. Sonra **hoca onay kapısı**: öğretmen modeli, P2 damıtma kapsamı, P0 tanımı.
@@ -182,7 +231,7 @@ Hızı makul ölçüde düşürmek yeterli; asıl iş ölçüm.
 2. P3-cascade'de e4b çıktısı gerektirmeyen tetikler doğrudan 12B'ye gider; cascade mutlaka P3-12B-only ile kıyaslanır.
 3. C2 ile birlikte `GroundingResult → seçici` kontratı + minimal stub selector yazılır; karar izi baştan bağlanır.
 
-## 6a. SIRADAKİ ASİSTANIN İLK GÖREVİ: planı değerlendir, öneri sun, "go" bekle
+## 6a. SIRADAKİ ASİSTANIN İLK GÖREVİ: planı değerlendir, öneri sun, "go" bekle (TAMAMLANDI, tarihçe)
 
 Berra bu planın bağımsız bir gözle değerlendirilmesini istiyor. **Kod yazmadan önce** şunları yap:
 1. Bu dosyayı, `docs/roles/berra.md`, `docs/ARCHITECTURE.md`, `docs/INTERFACES.md` ve `src/uavlm/language/interpreter.py`,
@@ -200,12 +249,12 @@ Berra bu planın bağımsız bir gözle değerlendirilmesini istiyor. **Kod yazm
 ## 7. Sunucuda çalıştırma (24 GB VRAM, Linux + CUDA)
 
 ```bash
-git clone <repo> && cd iha-vlm-ucus && git checkout feature/vlm-grounding-xai
+git clone <repo> && cd iha-vlm-ucus && git checkout main
 python3 -m venv .venv && source .venv/bin/activate && pip install --upgrade pip && pip install -r requirements/vlm.txt
 pip install -e .                                 # uavlm paketini kurar (src/ düzeni)
 curl -fsSL https://ollama.com/install.sh | sh
 ollama pull gemma4:12b-it-q4_K_M && ollama pull gemma4:e4b && ollama pull qwen3.5:9b-q4_K_M
-python -m pytest -q tests/vlm_grounding_xai      # 58 test geçmeli (model gerektirmez)
+python -m pytest -q tests/vlm_grounding_xai      # model gerektirmez; uçuş testleri için requirements/sim.txt de gerekir
 python -m uavlm.language.smoke --quiet
 B() { python -m uavlm.language.bench --models "$1" --suite "$2" --out "data/bench/$3"; }
 B gemma4:12b-it-q4_K_M quick srv-quick-12b
