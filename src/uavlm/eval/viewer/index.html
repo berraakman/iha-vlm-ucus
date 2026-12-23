@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>İHA-VLM · Simülasyon ve deney görüntüleyici</title>
+  <link rel="stylesheet" href="/static/viewer.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <strong>İHA-VLM</strong>
+      <span>Simülasyon, kestirim ve deney görüntüleyici</span>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-view="flights" role="tab">Uçuşlar</button>
+      <button class="tab" data-view="experiments" role="tab">Deneyler</button>
+      <button class="tab" data-view="new" role="tab">Yeni uçuş</button>
+    </nav>
+    <span class="local-note">yerel · 127.0.0.1</span>
+  </header>
+
+  <main>
+    <!-- ======================= Uçuşlar ======================= -->
+    <section id="view-flights" class="view active">
+      <aside class="runlist">
+        <div class="runlist-head">
+          <input id="run-filter" type="search" placeholder="Uçuş ara (senaryo, yöntem, koşul)">
+        </div>
+        <ul id="runs"></ul>
+      </aside>
+
+      <div id="run-empty" class="empty">
+        <p>Soldan bir uçuş seç ya da <a href="#" data-goto="new">yeni bir uçuş başlat</a>.</p>
+      </div>
+
+      <div id="run" class="run hidden">
+        <div class="mission card">
+          <div class="mission-text" id="mission-text"></div>
+          <div class="chips" id="cond-chips"></div>
+        </div>
+
+        <div class="tiles" id="tiles"></div>
+
+        <div class="stage">
+          <div class="card map-card">
+            <div class="card-head">
+              <span>Harita</span>
+              <span class="muted" id="map-time"></span>
+            </div>
+            <svg id="map" role="img" aria-label="Uçuş haritası"></svg>
+            <div class="legend">
+              <span><i class="sw sw-path"></i>uçulan yol</span>
+              <span><i class="sw sw-ref"></i>seçilen rota</span>
+              <span><i class="sw sw-cand"></i>diğer aday</span>
+              <span><i class="sw sw-rej"></i>elenen aday</span>
+              <span><i class="sw sw-cam"></i>kamera alanı</span>
+              <span><i class="sw sw-nofly"></i>uçuş yasak</span>
+            </div>
+          </div>
+
+          <div class="side">
+            <div class="card">
+              <div class="card-head"><span>Kamera</span><span class="muted" id="cam-meta"></span></div>
+              <div class="cam-wrap"><img id="cam" alt="Uçağın altındaki görüntü"><div id="cam-none" class="muted">görüntü yok</div></div>
+              <div class="muted small" id="cam-visible"></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><span>Görev adımları</span></div>
+              <ol id="goals" class="goals"></ol>
+            </div>
+            <div class="card">
+              <div class="card-head"><span>Gördükleri</span><span class="muted small">iddia · doğrulama</span></div>
+              <ul id="claims" class="claims"></ul>
+            </div>
+          </div>
+        </div>
+
+        <div class="card gauges" id="gauges"></div>
+
+        <div class="card player">
+          <button id="play" class="btn" aria-label="Oynat">▶</button>
+          <select id="speed" aria-label="Oynatma hızı">
+            <option value="1">1×</option><option value="2">2×</option>
+            <option value="4" selected>4×</option><option value="8">8×</option><option value="16">16×</option>
+          </select>
+          <input id="scrub" type="range" min="0" max="1000" value="0" step="1" aria-label="Zaman">
+          <span id="clock" class="mono"></span>
+        </div>
+
+        <div class="charts" id="charts"></div>
+
+        <div class="card">
+          <nav class="subtabs" id="subtabs">
+            <button class="subtab active" data-sub="log">Olay kaydı</button>
+            <button class="subtab" data-sub="cands">Rota seçenekleri</button>
+            <button class="subtab" data-sub="plan">Model çıktısı</button>
+            <button class="subtab" data-sub="metrics">Tüm metrikler</button>
+            <button class="subtab" data-sub="png">Uçuş grafiği</button>
+          </nav>
+          <div id="sub-log" class="sub active"><ul id="log" class="log"></ul></div>
+          <div id="sub-cands" class="sub"><div id="cands"></div></div>
+          <div id="sub-plan" class="sub"><pre id="plan" class="json"></pre></div>
+          <div id="sub-metrics" class="sub"><div id="metrics"></div></div>
+          <div id="sub-png" class="sub"><img id="flightpng" class="png" alt="Uçuş grafiği"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================= Deneyler ======================= -->
+    <section id="view-experiments" class="view">
+      <div class="exp-head card">
+        <label>Deney <select id="exp-select"></select></label>
+        <label>Senaryo <select id="exp-scen"></select></label>
+        <span class="muted" id="exp-meta"></span>
+        <a id="exp-csv" class="btn ghost" href="#" download>results.csv</a>
+      </div>
+      <div id="exp-empty" class="empty hidden">
+        <p>Henüz deney yok. Çalıştırmak için: <code>python scripts/run_experiments.py configs/scenarios/matrices/smoke.yaml</code></p>
+      </div>
+      <div class="card"><div id="exp-table" class="table-wrap"></div>
+        <p class="muted small">Hücre: ortalama ± std; altında en kötü %10 seed'in ortalaması (CVaR). Yeşil/kırmızı: nominal koşula göre daha iyi/kötü.</p>
+      </div>
+      <div class="gallery" id="exp-plots"></div>
+      <div class="card" id="exp-runs-card">
+        <div class="card-head"><span>Kaydı tutulan koşular</span><span class="muted small">(--traces ile)</span></div>
+        <ul id="exp-runs" class="exp-runs"></ul>
+      </div>
+    </section>
+
+    <!-- ======================= Yeni uçuş ======================= -->
+    <section id="view-new" class="view">
+      <form id="new-form" class="card form">
+        <h2>Yeni uçuş</h2>
+        <p class="muted">Simülasyon bu bilgisayarda çalışır (birkaç saniye). Bitince uçuş açılır.</p>
+        <label>Senaryo <select name="scenario" id="f-scenario"></select></label>
+        <p class="muted small" id="f-mission"></p>
+        <label>Yöntem <select name="method" id="f-method"></select></label>
+        <fieldset>
+          <legend>Test koşulları</legend>
+          <label>Rüzgâr [m/s] <input name="wind_mps" type="number" step="0.5" min="0" max="20" value="0"></label>
+          <label>Rüzgârın geldiği yön [°] <input name="wind_from_deg" type="number" step="5" min="0" max="360" value="270"></label>
+          <label>Hamle std [m/s] <input name="gust_std_mps" type="number" step="0.5" min="0" max="5" value="0"></label>
+          <label>Sensör gecikmesi [s] <input name="sensor_delay_s" type="number" step="0.05" min="0" max="1" value="0"></label>
+          <label>Kütle çarpanı <input name="mass_scale" type="number" step="0.05" min="0.5" max="1.5" value="1"></label>
+          <label>Sürükleme çarpanı <input name="drag_scale" type="number" step="0.05" min="0.5" max="1.5" value="1"></label>
+          <label>Bulut oranı <input name="cloud_cover" type="number" step="0.1" min="0" max="1" value="0"></label>
+          <label>Seed <input name="seed" type="number" step="1" min="0" value="0"></label>
+        </fieldset>
+        <div class="form-foot">
+          <button class="btn" type="submit" id="f-submit">Uçuşu başlat</button>
+          <span id="f-status" class="muted"></span>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <script src="/static/viewer.js"></script>
+</body>
+</html>

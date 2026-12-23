@@ -11,6 +11,7 @@ is not given with the B0 / fake stand-in.
 """
 from __future__ import annotations
 
+import inspect
 from typing import Any, Callable, Optional
 
 from uavlm.estimation import WindEKF
@@ -29,7 +30,7 @@ from uavlm.runtime.loop import ModuleSet
 from uavlm.sim.config import SimConfig
 from uavlm.sim.simulator import FixedWingSimulator
 
-MethodFactory = Callable[[PlatformLimits, SimConfig], ModuleSet]
+MethodFactory = Callable[..., ModuleSet]  # (platform, cfg[, condition=dict]) -> ModuleSet
 _REGISTRY: dict[str, MethodFactory] = {}
 
 
@@ -41,10 +42,19 @@ def available_methods() -> list[str]:
     return sorted(_REGISTRY)
 
 
-def build_method(name: str, platform: PlatformLimits, cfg: SimConfig) -> ModuleSet:
+def build_method(name: str, platform: PlatformLimits, cfg: SimConfig,
+                 condition: Optional[dict[str, Any]] = None) -> ModuleSet:
+    """Build a method. ``condition`` holds matrix factors the runner does not apply itself
+    (e.g. a wrong-claim injection); only factories with a ``condition`` parameter accept them."""
     if name not in _REGISTRY:
         raise KeyError(f"unknown method '{name}'. Registered: {available_methods()}")
-    return _REGISTRY[name](platform, cfg)
+    factory = _REGISTRY[name]
+    if condition:
+        if "condition" not in inspect.signature(factory).parameters:
+            raise ValueError(f"method '{name}' cannot apply condition factors {sorted(condition)}; "
+                             "give its factory a `condition` parameter")
+        return factory(platform, cfg, condition=condition)  # type: ignore[call-arg]
+    return factory(platform, cfg)
 
 
 def default_modules(platform: PlatformLimits, cfg: SimConfig, **overrides: Any) -> ModuleSet:

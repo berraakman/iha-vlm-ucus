@@ -4,9 +4,11 @@ Matrix files live in configs/scenarios/matrices/*.yaml. ``design: one_factor`` c
 one factor from the nominal condition per run (same scenario, same seeds), which is what the
 comparisons in the plan require; ``design: full`` takes the cartesian product.
 
-Condition factors (all optional): wind_mps, wind_from_deg, gust_std_mps, sensor_delay_s,
-mass_scale, drag_scale. Unknown factors are passed to the method factory through
-``scenario_overrides`` so that teammates can add their own (e.g. a wrong-claim injection).
+Condition factors applied here: wind_mps, wind_from_deg, gust_std_mps, sensor_delay_s,
+mass_scale, drag_scale (scenario) and cloud_cover (camera). Any other factor (e.g. Berra's
+wrong-claim injection) is handed to the method factory as ``condition``; a factory that takes
+no ``condition`` argument cannot consume it, so the run fails loudly instead of silently
+ignoring the factor.
 """
 from __future__ import annotations
 
@@ -29,9 +31,10 @@ from uavlm.runtime.loop import LoopConfig, MissionLoop
 from uavlm.sim.config import DEFAULT_PLATFORM, REPO_ROOT, load_platform, load_scenario, load_sim_config, wind_from
 
 SCENARIO_DIR = REPO_ROOT / "configs" / "scenarios"
-KNOWN_FACTORS = ("wind_mps", "wind_from_deg", "gust_std_mps", "sensor_delay_s", "mass_scale", "drag_scale")
+KNOWN_FACTORS = ("wind_mps", "wind_from_deg", "gust_std_mps", "sensor_delay_s", "mass_scale", "drag_scale",
+                 "cloud_cover")
 NOMINAL = {"wind_mps": 0.0, "wind_from_deg": 270.0, "gust_std_mps": 0.0, "sensor_delay_s": 0.0,
-           "mass_scale": 1.0, "drag_scale": 1.0}
+           "mass_scale": 1.0, "drag_scale": 1.0, "cloud_cover": 0.0}
 
 
 @dataclass(frozen=True)
@@ -97,9 +100,11 @@ def run_task(task: RunTask) -> dict[str, Any]:
     """Run one episode. Top-level so it works with process pools (Windows spawn)."""
     try_register_team_methods()
     platform = load_platform(task.platform_path)
-    cfg = load_sim_config(task.platform_path)
+    cfg = dataclasses.replace(load_sim_config(task.platform_path),
+                              cloud_cover=float(task.condition.get("cloud_cover", 0.0)))
     sc = apply_condition(load_scenario(task.scenario_path), task.condition, task.seed)
-    modules = build_method(task.method, platform, cfg)
+    extra = {k: v for k, v in task.condition.items() if k not in KNOWN_FACTORS}
+    modules = build_method(task.method, platform, cfg, extra or None)
     loop = MissionLoop(modules, platform, LoopConfig())
     t0 = time.perf_counter()
     rec = loop.run(sc, method=task.method, run_dir=task.trace_dir)
@@ -108,6 +113,38 @@ def run_task(task: RunTask) -> dict[str, Any]:
                **{f"cond_{k}": v for k, v in task.condition.items()})
     if task.trace_dir:
         Path(task.trace_dir, "metrics.json").write_text(json.dumps(row, indent=2, ensure_ascii=False), encoding="utf-8")
+    return row
+
+
+def run_single(scenario_path: str | Path, method: str, condition: dict[str, Any], seed: Optional[int],
+               run_dir: str | Path, platform_path: str | Path = DEFAULT_PLATFORM) -> dict[str, Any]:
+    """One traced mission (used by scripts/run_mission.py and the viewer's "Yeni uçuş" form).
+
+    Only factors present in ``condition`` override the scenario file. Writes trace.jsonl,
+    truth.jsonl, camera/*.png, tracker.json, metrics.json and flight.png into ``run_dir``.
+    """
+    from uavlm.eval.plots import plot_run
+
+    try_register_team_methods()
+    platform = load_platform(platform_path)
+    cfg = dataclasses.replace(load_sim_config(platform_path), cloud_cover=float(condition.get("cloud_cover", 0.0)))
+    sc = load_scenario(scenario_path)
+    over: dict[str, Any] = {}
+    if "wind_mps" in condition:
+        over["wind_ned"] = wind_from(float(condition["wind_mps"]), float(condition.get("wind_from_deg", 270.0)))
+    for key in ("gust_std_mps", "sensor_delay_s", "mass_scale", "drag_scale"):
+        if key in condition:
+            over[key] = float(condition[key])
+    if seed is not None:
+        over["seed"] = int(seed)
+    sc = dataclasses.replace(sc, **over)
+    extra = {k: v for k, v in condition.items() if k not in KNOWN_FACTORS}
+    loop = MissionLoop(build_method(method, platform, cfg, extra or None), platform, LoopConfig())
+    rec = loop.run(sc, method=method, run_dir=run_dir)
+    row = compute_metrics(rec, platform, sc.world, cfg.min_safe_altitude_m)
+    row.update(condition_id="custom", **{f"cond_{k}": v for k, v in condition.items()})
+    Path(run_dir, "metrics.json").write_text(json.dumps(row, indent=2, ensure_ascii=False), encoding="utf-8")
+    plot_run(rec, sc, platform, Path(run_dir) / "flight.png")
     return row
 
 

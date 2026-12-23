@@ -1,9 +1,14 @@
 """Synthetic down-looking camera: renders the prior map onto the ground plane.
 
-Camera mount (agree with Berra before changing): strapped down, optical axis = body +z
-(nadir in level flight), image "up" = body +x (forward), image "right" = body +y (right wing).
-``CameraFrame.attitude_rpy`` is the vehicle body attitude at capture time and
-``CameraFrame.position_ned`` the camera position (= vehicle CG). Ground is the plane down = 0.
+Camera mount (agree with Berra before changing): 2-axis stabilised gimbal under the CG.
+``CameraFrame.attitude_rpy`` is the attitude of the CAMERA frame, whose +z axis is the optical
+axis and +x axis is image "up" (+y = image right):
+  * no ROI: (0, 0, vehicle yaw) -> looks straight down, image up = direction of flight
+  * ROI set (observe/orbit/survey goals): (0, tilt, azimuth to ROI) -> optical axis tilted
+    ``tilt`` from nadir towards the ROI (max 60 deg), image up = away from the aircraft.
+A strapped-down nadir camera cannot see the centre of an orbit (a fixed wing banks its belly
+outwards), hence the gimbal. ``CameraFrame.position_ned`` = vehicle CG. Ground = plane down 0.
+Rays: ``camera_rays_ned(intrinsics, attitude_rpy)`` gives the NED direction of every pixel.
 """
 from __future__ import annotations
 
@@ -75,10 +80,29 @@ def ground_points(position_ned: tuple[float, float, float], rays: np.ndarray,
     return pts, valid
 
 
+_CLOUD = np.array([236, 238, 242], dtype=np.float32)
+
+
 class GroundRenderer:
-    def __init__(self, world: WorldMap, intrinsics: CameraIntrinsics) -> None:
+    def __init__(self, world: WorldMap, intrinsics: CameraIntrinsics, cloud_cover: float = 0.0,
+                 seed: int = 0) -> None:
         self.world = world
         self.intr = intrinsics
+        self.cloud_cover = max(0.0, min(1.0, cloud_cover))
+        rng = np.random.default_rng(seed + 7919)
+        # smooth cloud field fixed in the world (seeded): sum of random plane waves
+        self._waves = [(rng.uniform(0.004, 0.012), rng.uniform(0, 2 * np.pi), rng.uniform(0, 2 * np.pi))
+                       for _ in range(6)]
+        # threshold so that ~cloud_cover of the map area is covered
+        gn, ge = np.meshgrid(np.linspace(-3000, 3000, 300), np.linspace(-3000, 3000, 300))
+        self._threshold = float(np.quantile(self.cloud_density(gn.ravel(), ge.ravel()), 1.0 - self.cloud_cover))
+
+    def cloud_density(self, n: np.ndarray, e: np.ndarray) -> np.ndarray:
+        """Cloud field in [0, 1]; a ground point is hidden where it exceeds 1 - cloud_cover."""
+        f = np.zeros_like(n, dtype=np.float64)
+        for k, ang, ph in self._waves:
+            f += np.sin(k * (n * np.cos(ang) + e * np.sin(ang)) + ph)
+        return 0.5 + 0.5 * np.tanh(f / 2.0)
 
     def render(self, position_ned: tuple[float, float, float], attitude_rpy: tuple[float, float, float]) -> np.ndarray:
         intr = self.intr
@@ -86,21 +110,28 @@ class GroundRenderer:
         pts, valid = ground_points(position_ned, rays)
         n, e = pts[:, 0], pts[:, 1]
         # procedural ground texture so motion is visible
-        tex = 0.85 + 0.15 * np.sin(n * 0.11) * np.cos(e * 0.13) + 0.05 * np.sin((n + e) * 0.9)
+        tex = (0.9 + 0.06 * np.sin(n * 0.031 + 1.3) * np.cos(e * 0.027) + 0.04 * np.sin(n * 0.083 - e * 0.061)
+               + 0.025 * np.sin(n * 0.21 + e * 0.17))
         img = (_GRASS[None, :] * tex[:, None]).astype(np.float32)
         for obj in self.world.objects:
             dn = n - obj.position_ned[0]
             de = e - obj.position_ned[1]
+            # a no-fly radius is airspace, not the size of the structure: draw only the structure
+            size = min(obj.radius_m, 8.0) if "no_fly" in obj.tags else obj.radius_m
             if obj.kind in _SQUARE_KINDS:
-                mask = np.maximum(np.abs(dn), np.abs(de)) < obj.radius_m * 0.7
+                mask = np.maximum(np.abs(dn), np.abs(de)) < size * 0.7
             elif obj.kind == "bridge":
                 mask = (np.abs(dn) < obj.radius_m * 0.3) & (np.abs(de) < obj.radius_m)
             else:
-                mask = np.hypot(dn, de) < obj.radius_m
+                mask = np.hypot(dn, de) < size
             color = _KIND_COLORS.get(obj.kind, (200, 200, 200))
             for tag in obj.tags:
                 color = _TAG_COLORS.get(tag, color)
             img[mask] = color
+        if self.cloud_cover > 0.0:
+            dens = self.cloud_density(n, e)
+            alpha = np.clip((dens - self._threshold) / 0.05, 0.0, 1.0)[:, None]
+            img = img * (1 - alpha) + _CLOUD[None, :] * alpha
         out = np.clip(img, 0, 255).astype(np.uint8)
         out[~valid] = _SKY
         return out.reshape(intr.height, intr.width, 3)

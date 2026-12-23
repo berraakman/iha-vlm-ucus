@@ -43,6 +43,8 @@ class SimConfig:
     min_safe_altitude_m: float = 30.0
     nominal_trim_throttle: float = 0.22  # published to controllers as a design value
     nominal_trim_pitch_rad: float = 0.05
+    cloud_cover: float = 0.0  # 0..1 share of the ground hidden from the camera (test condition "bulut")
+    gimbal_max_tilt_rad: float = math.radians(60.0)  # ROI pointing limit from nadir
 
 
 def _deg_or_rad(d: dict[str, Any], key: str) -> float:
@@ -102,6 +104,7 @@ def load_sim_config(path: str | Path = DEFAULT_PLATFORM) -> SimConfig:
         min_safe_altitude_m=float(raw["envelope"].get("min_safe_altitude_m", 30.0)),
         nominal_trim_throttle=float(sim.get("nominal_trim_throttle", 0.22)),
         nominal_trim_pitch_rad=math.radians(float(sim.get("nominal_trim_pitch_deg", 3.0))),
+        gimbal_max_tilt_rad=math.radians(float(cam.get("gimbal_max_tilt_deg", 60.0))),
     )
 
 

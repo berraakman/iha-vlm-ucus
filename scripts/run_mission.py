@@ -1,24 +1,22 @@
 """Fly one scenario with one method, write the decision trace, metrics and a flight plot.
 
     python scripts/run_mission.py --scenario configs/scenarios/depo_gozlem.yaml --method B0 \
-        --wind 8 --wind-from 60 --gust 1 --delay 0.1 --seed 0
+        --wind 8 --wind-from 60 --gust 1 --delay 0.1 --cloud 0.3 --seed 0
 
-Output: runs/<run_id>/{trace.jsonl, truth.jsonl, metrics.json, flight.png}
+Output: runs/<run_id>/{trace.jsonl, truth.jsonl, camera/*.png, tracker.json, metrics.json, flight.png}
+Look at it with: python scripts/view.py
 """
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import json
 import sys
 import time
 from pathlib import Path
 
-from uavlm.eval.methods import available_methods, build_method, try_register_team_methods
-from uavlm.eval.metrics import compute_metrics
-from uavlm.eval.plots import plot_run
-from uavlm.runtime.loop import LoopConfig, MissionLoop
-from uavlm.sim.config import REPO_ROOT, load_platform, load_scenario, load_sim_config, wind_from
+from uavlm.eval.methods import available_methods, try_register_team_methods
+from uavlm.eval.runner import run_single
+from uavlm.sim.config import REPO_ROOT, load_scenario
 
 
 def main() -> None:
@@ -35,34 +33,29 @@ def main() -> None:
     ap.add_argument("--delay", type=float, default=None, help="sensor delay [s]")
     ap.add_argument("--mass-scale", type=float, default=None)
     ap.add_argument("--drag-scale", type=float, default=None)
+    ap.add_argument("--cloud", type=float, default=None, help="cloud cover 0..1 (camera only)")
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--run-id", default=None)
     ap.add_argument("--out", default=str(REPO_ROOT / "runs"))
     a = ap.parse_args()
 
-    platform = load_platform(a.platform)
-    cfg = load_sim_config(a.platform)
-    sc = load_scenario(a.scenario)
-    over = {}
+    cond: dict[str, float] = {}
     if a.wind is not None:
-        over["wind_ned"] = wind_from(a.wind, a.wind_from)
+        cond.update(wind_mps=a.wind, wind_from_deg=a.wind_from)
     for key, val in (("gust_std_mps", a.gust), ("sensor_delay_s", a.delay), ("mass_scale", a.mass_scale),
-                     ("drag_scale", a.drag_scale), ("seed", a.seed)):
+                     ("drag_scale", a.drag_scale), ("cloud_cover", a.cloud)):
         if val is not None:
-            over[key] = val
-    sc = dataclasses.replace(sc, **over)
-    run_id = a.run_id or f"{sc.scenario_id}__{a.method}__{time.strftime('%Y%m%d-%H%M%S')}"
+            cond[key] = val
+    scenario_id = load_scenario(a.scenario).scenario_id
+    run_id = a.run_id or f"{scenario_id}__{a.method}__{time.strftime('%Y%m%d-%H%M%S')}"
     run_dir = Path(a.out) / run_id
-
-    loop = MissionLoop(build_method(a.method, platform, cfg), platform, LoopConfig())
-    rec = loop.run(sc, method=a.method, run_dir=run_dir)
-    metrics = compute_metrics(rec, platform, sc.world, cfg.min_safe_altitude_m)
-    (run_dir / "metrics.json").write_text(json.dumps(metrics, indent=2, ensure_ascii=False), encoding="utf-8")
-    plot_run(rec, sc, platform, run_dir / "flight.png")
+    metrics = run_single(a.scenario, a.method, cond, a.seed, run_dir, a.platform)
 
     print(f"run: {run_dir}")
-    for gid, g in rec.tracker_summary.items():
-        print(f"  {gid:<16} {g['kind']:<8} {g['status']:<10} t={g['finished_at']}  {g['note']}")
+    tracker = json.loads((run_dir / "tracker.json").read_text(encoding="utf-8"))
+    for gid, g in tracker["goals"].items():
+        fin = g["finished_at"]
+        print(f"  {gid:<16} {g['kind']:<8} {g['status']:<10} t={fin if fin is None else round(fin, 1)}  {g['note']}")
     keys = ("success", "progress", "envelope_violation_s", "nofly_incursion_s", "tracking_rms_m", "energy_wh",
             "latency_fast_p95_ms", "evidence_linked_ratio", "ekf_pos_rms_m", "mission_time_s")
     for k in keys:

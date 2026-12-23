@@ -27,7 +27,8 @@ sim:
   gust_time_constant_s: 3.0
   nominal_trim_throttle: 0.22
   nominal_trim_pitch_deg: 3.0
-  camera:                  # gövdeye sabit, nadir bakan; görüntü üstü = burun yönü
+  camera:                  # 2 eksen dengeli gimbal: normalde dik aşağı, gözlem hedefinde hedefe kilitli (ROI)
+    gimbal_max_tilt_deg: 60.0
     width: 160
     height: 120
     hfov_deg: 70.0

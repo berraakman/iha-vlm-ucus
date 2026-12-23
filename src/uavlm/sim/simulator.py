@@ -80,7 +80,8 @@ class FixedWingSimulator:
         self.wind_now = scenario.wind_ned
         self.sensors = SensorSuite(cfg.noise, self.rng)
         self.delay = DelayLine(scenario.sensor_delay_s)
-        self.renderer = GroundRenderer(scenario.world, cfg.camera)
+        self._roi: Optional[tuple[float, float, float]] = None
+        self.renderer = GroundRenderer(scenario.world, cfg.camera, cloud_cover=cfg.cloud_cover, seed=scenario.seed)
         self.energy_wh = 0.0
         self.crashed = False
         self._next_camera = 0.0
@@ -157,19 +158,43 @@ class FixedWingSimulator:
     def air_data(self) -> AirData:
         return self.air
 
+    def set_camera_roi(self, roi_ned: Optional[tuple[float, float, float]]) -> None:
+        """Payload command (not a flight command): point the gimbal at a ground point, None = nadir.
+
+        Like ArduPilot's DO_SET_ROI. The main loop sets it from the active, validated SubGoal.
+        """
+        self._roi = roi_ned
+
     # ------------------------------------------------------------------ internals
+    def _camera_attitude(self, pos: tuple[float, float, float], yaw: float) -> tuple[float, float, float]:
+        """Attitude of the gimbal-stabilised camera frame (roll, pitch, yaw).
+
+        Camera frame: optical axis = frame +z, image "up" = frame +x. Pitch = tilt of the optical
+        axis away from nadir towards ``yaw`` (0 = straight down). Roll is always 0 (stabilised).
+        """
+        roi = getattr(self, "_roi", None)
+        if roi is None:
+            return (0.0, 0.0, yaw)
+        dn, de, dd = roi[0] - pos[0], roi[1] - pos[1], roi[2] - pos[2]
+        horiz = math.hypot(dn, de)
+        if dd <= 0.0 or horiz < 1e-6:
+            return (0.0, 0.0, yaw)
+        tilt = min(math.atan2(horiz, dd), self.cfg.gimbal_max_tilt_rad)
+        return (0.0, tilt, math.atan2(de, dn))
+
     def _sample_sensors(self) -> None:
         cfg = self.cfg
         phi, theta, psi = quat_to_euler(*self.x[6:10])
         pos = (self.x[0], self.x[1], self.x[2])
         cam: Optional[CameraFrame] = None
         if self.t >= self._next_camera - 1e-9:
+            cam_att = self._camera_attitude(pos, psi)
             cam = CameraFrame(
                 frame_id=f"CAM-{int(round(self.t * 1000)):08d}",
                 capture_time=self.t,
-                image=self.renderer.render(pos, (phi, theta, psi)),
+                image=self.renderer.render(pos, cam_att),
                 position_ned=pos,
-                attitude_rpy=(phi, theta, psi),
+                attitude_rpy=cam_att,
                 intrinsics=cfg.camera,
             )
             self._next_camera += cfg.camera_period_s
