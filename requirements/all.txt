@@ -1,5 +1,0 @@
-# Everything (integration tests, full demo)
--r planning.txt
--r vlm.txt
--r server.txt
--r sim.txt

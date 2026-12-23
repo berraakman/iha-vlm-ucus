@@ -33,12 +33,12 @@ Modüller `uavlm.eval.methods.register_method` ile bağlanır (VLM ve planlama/N
 
 ## Simülasyon ve deneyler
 ```bash
-pip install -r requirements/sim.txt
-python scripts/run_mission.py --wind 8 --gust 1 --delay 0.1                # tek görev -> runs/<id>/
-python scripts/run_experiments.py configs/scenarios/matrices/smoke.yaml    # haftalık entegrasyon (~10 s)
-python scripts/run_experiments.py configs/scenarios/matrices/full.yaml     # tam deney matrisi
-python scripts/view.py                                                     # görüntüleyici: http://127.0.0.1:8765
-pytest tests/sim_estimation_eval -q
+uv sync
+uv run python scripts/run_mission.py --wind 8 --gust 1 --delay 0.1             # tek görev -> runs/<id>/
+uv run python scripts/run_experiments.py configs/scenarios/matrices/smoke.yaml # haftalık entegrasyon (~10 s)
+uv run python scripts/run_experiments.py configs/scenarios/matrices/full.yaml  # tam deney matrisi
+uv run python scripts/view.py                                                  # görüntüleyici: http://127.0.0.1:8765
+uv run pytest tests/sim_estimation_eval
 ```
 Görüntüleyici sadece bu bilgisayarda çalışır (127.0.0.1): uçuşları tekrar oynatır (harita, kamera, görev adımları,
 iddialar, göstergeler, olay kaydı), deney tablolarını/grafiklerini gösterir ve arayüzden yeni uçuş başlatır.
@@ -50,22 +50,29 @@ Her uçuşun karar izi `runs/<id>/trace.jsonl`'dadır (`docs/UI.md`'deki format)
 git clone https://github.com/berraakman/iha-vlm-ucus.git
 cd iha-vlm-ucus
 git checkout feature/<kendi-branch'in>
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements/<planning|vlm|sim|all>.txt   # rolüne göre
+uv sync
+```
+
+### Kod Kalitesi & Doğrulama
+```bash
+uv run ruff format --check .
+uv run ruff check .
+uv run ty check
+uv run pytest
 ```
 
 ### Kendi bilgisayarında çalıştırma (macOS / Windows, sunucu gerekmez)
-1. Python 3.10+ ve [Ollama](https://ollama.com/download) kur, sonra modeli indir: `ollama pull gemma4:12b`
+1. [uv](https://docs.astral.sh/uv/) (Python 3.13+ otomatik yönetilir) ve [Ollama](https://ollama.com/download) kur, sonra modeli indir: `ollama pull gemma4:12b`
    (12B için ~10 GB boş bellek gerekir; daha az bellekte `gemma4:e4b`).
-2. Sanal ortam ve paketler:
-   - macOS / Linux: `python3 -m venv .venv && source .venv/bin/activate`
-   - Windows (PowerShell): `py -m venv .venv` ve `.venv\Scripts\Activate.ps1`
-   - Sonra: `python -m pip install --upgrade pip` ve `pip install -r requirements/vlm.txt -r requirements/sim.txt`
+2. Ortam ve paketler (tüm işletim sistemlerinde tek komut):
+   ```bash
+   uv sync
+   ```
 3. Dene:
    ```bash
-   pytest -q tests/vlm_grounding_xai tests/sim_estimation_eval          # model gerektirmez
-   python scripts/run_mission.py --scenario configs/scenarios/depo_gozlem.yaml --method VLM-P1
-   python scripts/view.py                                               # http://127.0.0.1:8765
+   uv run pytest tests/vlm_grounding_xai tests/sim_estimation_eval      # model gerektirmez
+   uv run python scripts/run_mission.py --scenario configs/scenarios/depo_gozlem.yaml --method VLM-P1
+   uv run python scripts/view.py                                        # http://127.0.0.1:8765
    ```
 Model bilgisayardaki Ollama'dan çalışır (`localhost:11434`). Başka bir makinedeki Ollama'yı kullanmak için
 `OLLAMA_HOST` (Windows: `$env:OLLAMA_HOST="http://<adres>:11434"`), farklı model için `UAVLM_MODEL` ayarla.

@@ -1,5 +1,0 @@
-# Berra Akman: live data for the mission UI (FastAPI + WebSocket), see docs/UI.md
--r base.txt
-fastapi>=0.115
-uvicorn[standard]>=0.30
-websockets>=13.0

@@ -1,9 +1,15 @@
 __pycache__/
 *.py[cod]
 *.egg-info/
+build/
+dist/
 .venv/
 venv/
 .pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.env
 .DS_Store
 /runs/
 /data/
@@ -12,7 +18,6 @@ venv/
 !models/planning/*.pt
 *.safetensors
 *.ckpt
-# Hocanın materyali ve plan PDF'i repoya girmez
 *.pdf
 *.jpg
 *.jpeg

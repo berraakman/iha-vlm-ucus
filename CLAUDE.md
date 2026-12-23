@@ -17,10 +17,10 @@ Mevcut branch'e bak (`git branch --show-current`). Branch adı önekiyle eşleş
 
 | Branch öneki | Kişi | Rol dokümanı | Değiştirebileceği yerler |
 |---|---|---|---|
-| `feature/planning-control-rl` | Recep Kaan Karaman | `docs/roles/recep.md` | `src/uavlm/planning/`, `selection/`, `control/`, `learning/`, `tests/planning_control_rl/`, `requirements/planning.txt` |
-| `feature/vlm-grounding-xai` | Berra Akman | `docs/roles/berra.md` | `src/uavlm/perception/`, `language/`, `grounding/`, `xai/`, `configs/prompts/`, `ui/`, `docs/UI.md`, `tests/vlm_grounding_xai/`, `requirements/vlm.txt`, `requirements/server.txt` |
-| `feature/sim-estimation-eval` | Dilara Cömert | `docs/roles/dilara.md` | `src/uavlm/sim/`, `estimation/`, `runtime/`, `eval/`, `configs/platform.yaml`, `configs/scenarios/`, `scripts/`, `tests/sim_estimation_eval/`, `requirements/sim.txt` |
-| `interface/<konu>` | ortak (3 onay) | `docs/INTERFACES.md` | `src/uavlm/interfaces/`, `docs/`, `CLAUDE.md`, `README.md`, `pyproject.toml`, `requirements/base.txt`, `requirements/all.txt` |
+| `feature/planning-control-rl` | Recep Kaan Karaman | `docs/roles/recep.md` | `src/uavlm/planning/`, `selection/`, `control/`, `learning/`, `tests/planning_control_rl/` |
+| `feature/vlm-grounding-xai` | Berra Akman | `docs/roles/berra.md` | `src/uavlm/perception/`, `language/`, `grounding/`, `xai/`, `configs/prompts/`, `ui/`, `docs/UI.md`, `tests/vlm_grounding_xai/` |
+| `feature/sim-estimation-eval` | Dilara Cömert | `docs/roles/dilara.md` | `src/uavlm/sim/`, `estimation/`, `runtime/`, `eval/`, `configs/platform.yaml`, `configs/scenarios/`, `scripts/`, `tests/sim_estimation_eval/` |
+| `interface/<konu>` | ortak (3 onay) | `docs/INTERFACES.md` | `src/uavlm/interfaces/`, `docs/`, `CLAUDE.md`, `README.md`, `pyproject.toml`, `uv.lock`, `.python-version` |
 
 Branch `main` ise: kod yazma, kullanıcıya hangi branch'e geçeceğini sor.
 Rol dokümanını oku, sonra `docs/ARCHITECTURE.md` ve `docs/INTERFACES.md`'yi oku. Bu üçü işinin tanımı.
@@ -39,19 +39,19 @@ Rol dokümanını oku, sonra `docs/ARCHITECTURE.md` ve `docs/INTERFACES.md`'yi o
    - VLM'in serbest metni asla kumandaya gitmez. Sadece şemaya uyan, doğrulanmış iddialar planlamaya girer.
    - Elenen her aday rotanın ilk ihlal ettiği kısıt kaydedilir.
 5. Her oturum başında `git fetch && git merge origin/main`. Haftalık entegrasyon testini bozma.
-6. Kod, tanımlayıcılar ve commit mesajları **İngilizce**. Dokümanlar Türkçe. Python 3.10+, tip ipuçları zorunlu.
+6. Kod, tanımlayıcılar ve commit mesajları **İngilizce**. Dokümanlar Türkçe. Python 3.13+, `uv`, `ruff`, `ty` ve tam tip ipuçları zorunlu.
 7. Model ağırlıkları, log, veri, PDF ve görsel commit edilmez (`.gitignore`).
 8. Kapsam: kullanıcı istemeden büyük iskelet veya fazladan dosya üretme. Önce kısa plan sun, onay al.
 
 ## Durum
 - Arayüz kodu `main`'de hazır: `src/uavlm/interfaces/` (`messages.py`, `modules.py`). `from uavlm.interfaces import ...` ile kullan.
-- Kurulum (repo kökünden): `python3 -m venv .venv && source .venv/bin/activate && pip install --upgrade pip && pip install -r requirements/<dosya>.txt`
-  Dosyalar: Recep `planning.txt`, Berra `vlm.txt` (+ `server.txt` canlı ekran için), Dilara `sim.txt`, entegrasyon `all.txt`. Hepsi `base.txt`'yi içerir.
-  Yeni paket gerekirse kendi dosyana alt sınırla ekle (`paket>=X.Y`); `base.txt` ortak dosyadır.
+- Kurulum (repo kökünden): `uv sync` (`pyproject.toml` + `uv.lock`, `.python-version` = `3.13`). Canlı ekran sunucusu için `uv sync --extra server`.
+  Kontroller: `uv run ruff format --check .`, `uv run ruff check .`, `uv run ty check`, `uv run pytest`.
+  Yeni paket gerekirse `uv add <paket>` ile `pyproject.toml` ve `uv.lock` güncellenir.
   Pip dışı kurulumlar: acados (Recep, kaynaktan), Gazebo + ArduPilot SITL (Dilara, sistem kurulumu), vLLM sadece Linux + CUDA.
 - Görev ekranı (UI) `ui/` altında: React 19 + TypeScript + Vite (`cd ui && npm install && npm run dev`), şimdilik sahte veriyle çalışıyor. Hangi panelin hangi mesajı okuduğu ve gerçek veriye bağlama planı: `docs/UI.md`.
   Senin modülünün çıktısı ekranda görünüyorsa (tabloya bak) alan isimlerini bozma; ekran bu isimlerle okuyacak.
   `messages.py` değişirse TypeScript karşılığı `ui/src/types/interfaces.ts` de aynı `interface/*` PR'ında güncellenir.
-- Teknoloji: Python 3.10+ (modüller), React + TypeScript + Vite (ekran), ileride FastAPI + WebSocket (canlı veri).
+- Teknoloji: Python 3.13+ (`uv`, `ruff`, `ty`, `pytest`), React + TypeScript + Vite (ekran), ileride FastAPI + WebSocket (canlı veri).
 - Kendi paketini (`src/uavlm/<paket>/`) kendin oluşturursun. Sınıfların `modules.py`'deki protokolleri sağlamalı.
   Kendi testlerini `tests/<alanın>/` altına yaz. Diğer modüller yokken sözleşmeye uyan sahte veri kullan.

@@ -1,7 +1,0 @@
-# Berra Akman: VLM (frozen, served by Ollama), coverage, claim grounding, XAI
-# Works on macOS, Windows and Linux. Install Ollama separately: https://ollama.com/download
--r base.txt
-ollama>=0.6  # local backend (Ollama server must be installed and running)
-pillow>=10.0
-pydantic>=2.6  # JSON schema validation of VLM output
-# Optional Hugging Face / vLLM backends (not used by the current code): requirements/vlm-hf.txt
