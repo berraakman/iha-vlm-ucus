@@ -26,11 +26,10 @@ Doğal dil görevli sabit kanatlı İHA için görsel-dil destekli otonom uçuş
 | 0–1 | 6DOF simülatör (Aerosonde sınıfı, rüzgâr/hamle, gecikmeli sensörler, gimbal kamera), EKF, baseline B0. Uçak elle verilen noktalardan sınır ihlali olmadan geçiyor |
 | 2–3 | Bozucular (rüzgâr, gecikme, kütle/sürükleme, bulut), komut kapısı (geç/başarısız çözümde loiter), ana döngü + görev takibi; doğal dil görevle uçtan uca uçuş (sahte yorumlayıcıyla `B0+fake-perception`, gerçek VLM ile `VLM-P*`) |
 | VLM ve doğrulama | Dondurulmuş VLM (Gemma 4 12B, Ollama) + kod kuralları → alt hedefler ve iddialar; kamera kapsamı (M02), 5 durumlu iddia doğrulama (M06), çağrı profilleri P0/P1/P3 (M16), karar izi ve karşı-olgusal analiz (M17–M18). Yöntemler: `VLM-P0`, `VLM-P1`, `VLM-P3`, `VLM-P1-no-grounding`. Ayrıntı: `src/uavlm/language/DURUM.md` |
-| Planlama / NMPC | Henüz yok (Recep); rotayı baseline B0 çiziyor, yasak bölgeden kaçınmıyor |
+| Planlama / NMPC / RL | 3B Dubins + Hybrid A\* + CasADi optimizasyon + S8 Conditional Flow Matching (M08–M09), yasak bölge ve zarf fizibilite filtresi (M10), kural tabanlı + Supervised/RecurrentPPO/CVaR-PPO seçici (M11), sınırlı süpervizör (M12–M13), CasADi dinamik NMPC & kinematik MPC (M14). Yöntemler: `B1`, `OURS`, `OURS-rule-l1`, `OURS-kmpc`, `OURS-nmpc`, `OURS-supervised`, `OURS-ppo`, `OURS-cvar-ppo`, `OURS-s8-fm`. Rapor: `docs/reports/planning_control_rl.md` |
 | 4–5 (altyapı) | Adım adım sürülebilen döngü (RL ortamı için), yöntem × koşul × seed deney koşucusu, 6 metrik + CVaR, tablolar ve grafikler |
 
-Modüller `uavlm.eval.methods.register_method` ile bağlanır (VLM yöntemleri bağlı; Recep'in planlayıcısı/NMPC'si
-bağlanınca aynı döngü ve deney koşucusu onları da kullanır); ayrıntı `scripts/README.md`'de.
+Modüller `uavlm.eval.methods.register_method` ile bağlanır (VLM ve planlama/NMPC/RL yöntemleri bağlı); ayrıntı `scripts/README.md`'de.
 
 ## Simülasyon ve deneyler
 ```bash
