@@ -1,1 +1,1 @@
-"""UAV vision-language flight architecture."""
+__all__: list[str] = []
