@@ -1,0 +1,26 @@
+# Ana demo görevi: görev ekranındaki (ui/src/data/world.ts) harita ile aynı koordinatlar.
+# Koordinatlar yerel NED (m): position_ned = [kuzey, doğu, aşağı]; yer seviyesi down = 0.
+# Yükleyici: uavlm.sim.config.load_scenario()
+scenario_id: depo_gozlem
+mission:
+  mission_id: m-depo-01
+  text: "Kırmızı çatılı depoyu gözlemle, sonra köprünün üzerinden geçip iniş bölgesine dön."
+  issued_at: 0.0
+world:
+  map_id: demo-v1
+  objects:
+    - {object_id: home,   name: "iniş bölgesi", kind: home,     position_ned: [0, 0, 0],      radius_m: 22}
+    - {object_id: depot,  name: depo,           kind: building, position_ned: [620, 280, 0],  radius_m: 18, tags: [red_roof]}
+    - {object_id: bridge, name: köprü,          kind: bridge,   position_ned: [180, -478, 0], radius_m: 30}
+    - {object_id: tower,  name: kule,           kind: tower,    position_ned: [330, 130, 0],  radius_m: 75, tags: [no_fly]}
+initial:
+  position_ned: [-150, 0, -100]
+  heading_deg: 0
+  airspeed_mps: 25
+wind_ned: [0, 0, 0]
+gust_std_mps: 0.0
+sensor_delay_s: 0.0
+mass_scale: 1.0
+drag_scale: 1.0
+duration_s: 300
+seed: 0

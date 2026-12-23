@@ -1,0 +1,100 @@
+"""Method registry: how each compared method (B0, B1, B2, B3, OURS, ...) is assembled.
+
+A method is a factory ``(platform, sim_config) -> ModuleSet``. B0 is complete here. When
+Recep's and Berra's modules land, they register their methods without editing this file:
+
+    from uavlm.eval.methods import register_method, default_modules
+    register_method("B3", lambda platform, cfg: default_modules(platform, cfg, generator=MyGen(), ...))
+
+``default_modules`` keeps Dilara's slots (simulator, EKF, gate) and fills any slot that
+is not given with the B0 / fake stand-in.
+"""
+from __future__ import annotations
+
+from typing import Any, Callable, Optional
+
+from uavlm.estimation import WindEKF
+from uavlm.eval.baseline_b0 import (
+    AcceptAllSupervisor,
+    FirstCandidateSelector,
+    L1PidController,
+    L1PidGains,
+    PassThroughEvaluator,
+    WaypointPathGenerator,
+)
+from uavlm.interfaces import PlatformLimits
+from uavlm.runtime.command_gate import DeadlineCommandGate
+from uavlm.runtime.fakes import GeometricCoverageProjector, KeywordSceneInterpreter, MapClaimGrounder
+from uavlm.runtime.loop import ModuleSet
+from uavlm.sim.config import SimConfig
+from uavlm.sim.simulator import FixedWingSimulator
+
+MethodFactory = Callable[[PlatformLimits, SimConfig], ModuleSet]
+_REGISTRY: dict[str, MethodFactory] = {}
+
+
+def register_method(name: str, factory: MethodFactory) -> None:
+    _REGISTRY[name] = factory
+
+
+def available_methods() -> list[str]:
+    return sorted(_REGISTRY)
+
+
+def build_method(name: str, platform: PlatformLimits, cfg: SimConfig) -> ModuleSet:
+    if name not in _REGISTRY:
+        raise KeyError(f"unknown method '{name}'. Registered: {available_methods()}")
+    return _REGISTRY[name](platform, cfg)
+
+
+def default_modules(platform: PlatformLimits, cfg: SimConfig, **overrides: Any) -> ModuleSet:
+    gains = L1PidGains(trim_throttle=cfg.nominal_trim_throttle, trim_pitch_rad=cfg.nominal_trim_pitch_rad)
+    slots: dict[str, Any] = dict(
+        simulator=FixedWingSimulator(cfg),
+        estimator=WindEKF(),
+        gate=DeadlineCommandGate(platform, trim_throttle=cfg.nominal_trim_throttle,
+                                 trim_pitch_rad=cfg.nominal_trim_pitch_rad),
+        interpreter=KeywordSceneInterpreter(),
+        generator=WaypointPathGenerator(min_altitude_m=cfg.min_safe_altitude_m + 20.0),
+        evaluator=PassThroughEvaluator(),
+        selector=FirstCandidateSelector(),
+        supervisor=AcceptAllSupervisor(),
+        controller=L1PidController(gains),
+        coverage=None,
+        grounder=None,
+    )
+    unknown = set(overrides) - set(slots)
+    if unknown:
+        raise TypeError(f"unknown module slots: {sorted(unknown)}")
+    slots.update(overrides)
+    return ModuleSet(**slots)
+
+
+def _b0(platform: PlatformLimits, cfg: SimConfig) -> ModuleSet:
+    """B0: waypoint + L1/PID, keyword mission parsing, no VLM, no grounding, no candidate scoring."""
+    return default_modules(platform, cfg)
+
+
+def _b0_fake_perception(platform: PlatformLimits, cfg: SimConfig) -> ModuleSet:
+    """B0 + fake coverage/grounding: exercises the full slow loop until Berra's modules exist."""
+    return default_modules(platform, cfg, coverage=GeometricCoverageProjector(), grounder=MapClaimGrounder())
+
+
+register_method("B0", _b0)
+register_method("B0+fake-perception", _b0_fake_perception)
+
+
+def try_register_team_methods() -> list[str]:
+    """Import optional team packages that self-register methods (no-op if not merged yet)."""
+    loaded: list[str] = []
+    for mod in ("uavlm.planning.methods", "uavlm.language.methods", "uavlm.grounding.methods"):
+        try:
+            __import__(mod)
+            loaded.append(mod)
+        except ModuleNotFoundError:
+            continue
+    return loaded
+
+
+def get_factory(name: str) -> Optional[MethodFactory]:
+    return _REGISTRY.get(name)

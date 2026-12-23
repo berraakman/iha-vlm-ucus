@@ -1,0 +1,9 @@
+# Hızlı kontrol (haftalık entegrasyon testi): birkaç dakika değil, birkaç saniye.
+name: smoke
+scenarios: [depo_gozlem.yaml]
+methods: [B0]
+seeds: [0, 1]
+design: one_factor
+factors:
+  wind_mps: [8]
+  sensor_delay_s: [0.3]
