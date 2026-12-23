@@ -136,6 +136,10 @@ class MissionLoop:
             self.trace.write(scenario)
             self.trace.write(self.p)
         self.tracker = MissionTracker(cruise_speed_mps=self.p.v_cruise_mps)
+        for module in (m.interpreter, m.grounder, m.coverage):
+            reset = getattr(module, "reset", None)  # stateful modules: goal ids, evidence history
+            if callable(reset):
+                reset()
         frame = self._timed("simulator", m.simulator.reset, scenario)
         self._emit(frame)
         self.state: VehicleState = self._timed("estimator", m.estimator.update, frame, 0.0)
@@ -173,9 +177,13 @@ class MissionLoop:
             if m.coverage is not None and self.last_camera is not None:
                 coverage = self._timed("coverage", m.coverage.project, self.last_camera, state, sc.world)
                 self._emit(coverage)
+            set_completed = getattr(m.interpreter, "set_completed", None)
+            if callable(set_completed):
+                set_completed(self.tracker.completed_ids())
             self.plan = self._timed("interpreter", m.interpreter.interpret, sc.mission, self.last_camera, state,
                                     sc.world)
-            self._emit(self.plan)
+            if self.plan.header.msg_id not in self.rec.provenance:  # a call profile may return the same plan again
+                self._emit(self.plan)
             self.tracker.update_plan(self.plan)
             if m.grounder is not None:
                 self.grounding = self._timed("grounder", m.grounder.ground, self.plan, state, coverage, sc.world, t)
@@ -282,6 +290,9 @@ class MissionLoop:
         hdr: Optional[Header] = getattr(msg, "header", None)
         if hdr is not None:
             self.rec.provenance[hdr.msg_id] = (type(msg).__name__, hdr.parent_ids)
+            cam: Optional[CameraFrame] = getattr(msg, "camera", None)
+            if cam is not None:  # frames have no header; link them to the SensorFrame that carried them
+                self.rec.provenance[cam.frame_id] = ("CameraFrame", (hdr.msg_id,))
         if self.trace is not None:
             self.trace.write(msg)
 

@@ -61,3 +61,17 @@ def test_keyword_interpreter(depo):
     assert [g.goal_id for g in again.subgoals] == [g.goal_id for g in plan.subgoals]  # stable ids
     claim_ids = {c.claim_id for c in plan.claims}
     assert all(set(g.claim_ids) <= claim_ids for g in plan.subgoals)
+
+
+def test_goal_missing_from_one_plan_is_flown_when_it_comes_back() -> None:
+    a, b = SubGoal("a", SubGoalKind.GOTO, (0.0, 0.0, -100.0)), SubGoal("b", SubGoalKind.GOTO, (500.0, 0.0, -100.0))
+
+    def plan(*goals: SubGoal) -> SemanticPlan:
+        return SemanticPlan(Header("p", "t", 0.0), "m", "transit", goals, ())
+
+    tr = MissionTracker()
+    tr.update_plan(plan(a, b))
+    tr.update_plan(plan(a))
+    assert tr.goals["b"].status is GoalStatus.SKIPPED
+    tr.update_plan(plan(a, b))
+    assert tr.goals["b"].status is GoalStatus.PENDING and tr.goals["b"].finished_at is None

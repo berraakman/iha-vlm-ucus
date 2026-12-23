@@ -97,3 +97,15 @@ def test_scenarios_load():
     for p in SCENARIOS.glob("*.yaml"):
         sc = load_scenario(p)
         assert sc.world.objects and sc.mission.text
+
+
+def test_camera_pose_is_measured_not_true() -> None:
+    from uavlm.sim.config import DEFAULT_PLATFORM, load_scenario, load_sim_config
+    from uavlm.sim.simulator import FixedWingSimulator
+
+    sim = FixedWingSimulator(load_sim_config())
+    frame = sim.reset(load_scenario(DEFAULT_PLATFORM.parent / "scenarios/depo_gozlem.yaml"))
+    truth = sim.ground_truth()
+    assert frame.camera is not None
+    assert frame.camera.position_ned == frame.gnss_position_ned != truth.position_ned
+    assert max(abs(a - b) for a, b in zip(frame.camera.position_ned, truth.position_ned)) < 20.0

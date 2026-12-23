@@ -20,6 +20,9 @@ from typing import Optional
 from uavlm.interfaces import ClaimStatus, GroundingResult, SemanticPlan, SubGoal, SubGoalKind, VehicleState
 
 
+REMOVED_NOTE = "removed from plan"
+
+
 class GoalStatus(str, Enum):
     PENDING = "pending"
     ACTIVE = "active"
@@ -71,7 +74,12 @@ class MissionTracker:
         new_order = [g.goal_id for g in plan.subgoals]
         for g in plan.subgoals:
             if g.goal_id in self.goals:
-                self.goals[g.goal_id].goal = g  # targets may be refined; progress stays
+                gp = self.goals[g.goal_id]
+                gp.goal = g  # targets may be refined; progress stays
+                if gp.status == GoalStatus.SKIPPED and gp.note == REMOVED_NOTE:
+                    # one plan without the goal (a model slip) must not cancel it for the whole flight
+                    gp.status, gp.note, gp.finished_at = GoalStatus.PENDING, "", None
+                    self.events.append(TrackerEvent(self._last_t or 0.0, g.goal_id, gp.status, "back in plan"))
             else:
                 self.goals[g.goal_id] = GoalProgress(g)
         # goals the planner dropped are kept only if already finished (for reporting)
@@ -80,7 +88,7 @@ class MissionTracker:
             gp = self.goals[gid]
             if gp.status in (GoalStatus.PENDING, GoalStatus.ACTIVE):
                 gp.status = GoalStatus.SKIPPED
-                gp.note = "removed from plan"
+                gp.note = REMOVED_NOTE
                 self.events.append(TrackerEvent(self._last_t or 0.0, gid, gp.status, gp.note))
         self.order = new_order + [gid for gid in dropped]
 
@@ -115,6 +123,9 @@ class MissionTracker:
     @property
     def finished(self) -> bool:
         return bool(self.order) and self._active() is None
+
+    def completed_ids(self) -> tuple[str, ...]:
+        return tuple(gid for gid, gp in self.goals.items() if gp.status == GoalStatus.COMPLETED)
 
     @property
     def active_goal_id(self) -> Optional[str]:

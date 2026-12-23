@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 
 from uavlm.interfaces import (
@@ -186,20 +186,21 @@ class FixedWingSimulator:
         cfg = self.cfg
         phi, theta, psi = quat_to_euler(*self.x[6:10])
         pos = (self.x[0], self.x[1], self.x[2])
-        cam: Optional[CameraFrame] = None
+        m = self.sensors.measure(self.t, pos, (phi, theta, psi), (self.x[10], self.x[11], self.x[12]),
+                                 self.air.specific_force_body, self.air.airspeed, None)
         if self.t >= self._next_camera - 1e-9:
-            cam_att = self._camera_attitude(pos, psi)
+            # the picture is taken from the true pose; the pose written on it is the measured one (no ground truth
+            # for the policy modules)
             cam = CameraFrame(
                 frame_id=f"CAM-{int(round(self.t * 1000)):08d}",
                 capture_time=self.t,
-                image=self.renderer.render(pos, cam_att),
-                position_ned=pos,
-                attitude_rpy=cam_att,
+                image=self.renderer.render(pos, self._camera_attitude(pos, psi)),
+                position_ned=m.gnss_position_ned,
+                attitude_rpy=self._camera_attitude(m.gnss_position_ned, m.ahrs_attitude_rpy[2]),
                 intrinsics=cfg.camera,
             )
             self._next_camera += cfg.camera_period_s
-        m = self.sensors.measure(self.t, pos, (phi, theta, psi), (self.x[10], self.x[11], self.x[12]),
-                                 self.air.specific_force_body, self.air.airspeed, cam)
+            m = replace(m, camera=cam)
         self.delay.push(m)
         self._next_sensor += cfg.sensor_period_s
 
