@@ -1,59 +1,59 @@
-"""YAML loaders for configs/platform.yaml and configs/scenarios/*.yaml.
-
-YAML uses degrees where humans write angles (keys ending in ``_deg``); everything
-returned uses the interface conventions (radians, NED metres, seconds).
-"""
-from __future__ import annotations
-
 import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Final
 
 import yaml
 
-from uavlm.interfaces import CameraIntrinsics, MissionCommand, PlatformLimits, Scenario, WorldMap, WorldObject
+from uavlm.interfaces import (
+    CameraIntrinsics,
+    MissionCommand,
+    PlatformLimits,
+    Scenario,
+    Vec3,
+    WorldMap,
+    WorldObject,
+)
 from uavlm.sim.aerosonde import AeroParams
 from uavlm.sim.camera import default_intrinsics
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_PLATFORM = REPO_ROOT / "configs" / "platform.yaml"
+REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[3]
+DEFAULT_PLATFORM: Final[Path] = REPO_ROOT / "configs" / "platform.yaml"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SensorNoise:
-    gnss_pos_std_m: tuple[float, float, float] = (1.5, 1.5, 3.0)
+    gnss_pos_std_m: Vec3 = (1.5, 1.5, 3.0)
     airspeed_std_mps: float = 0.4
-    attitude_std_rad: tuple[float, float, float] = (0.01, 0.01, 0.03)
+    attitude_std_rad: Vec3 = (0.01, 0.01, 0.03)
     accel_std_mps2: float = 0.15
     gyro_std_radps: float = 0.005
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SimConfig:
-    """Simulator-only settings (not part of the interface contract)."""
-
-    aero: AeroParams = AeroParams()
+    aero: AeroParams = field(default_factory=AeroParams)
     integration_dt_s: float = 0.02
     sensor_period_s: float = 0.1
     camera_period_s: float = 1.0
     camera: CameraIntrinsics = field(default_factory=default_intrinsics)
-    noise: SensorNoise = SensorNoise()
+    noise: SensorNoise = field(default_factory=SensorNoise)
     gust_time_constant_s: float = 3.0
     min_safe_altitude_m: float = 30.0
-    nominal_trim_throttle: float = 0.22  # published to controllers as a design value
+    nominal_trim_throttle: float = 0.22
     nominal_trim_pitch_rad: float = 0.05
-    cloud_cover: float = 0.0  # 0..1 share of the ground hidden from the camera (test condition "bulut")
-    gimbal_max_tilt_rad: float = math.radians(60.0)  # ROI pointing limit from nadir
+    cloud_cover: float = 0.0
+    gimbal_max_tilt_rad: float = math.radians(60.0)
 
 
-def _deg_or_rad(d: dict[str, Any], key: str) -> float:
+def _deg_or_rad(d: Mapping[str, float | int | str], key: str) -> float:
     if f"{key}_deg" in d:
         return math.radians(float(d[f"{key}_deg"]))
     return float(d[f"{key}_rad"])
 
 
-def _vec3(v: Any) -> tuple[float, float, float]:
+def _vec3(v: Sequence[float | int | str]) -> Vec3:
     a, b, c = (float(x) for x in v)
     return (a, b, c)
 
@@ -86,25 +86,31 @@ def load_platform(path: str | Path = DEFAULT_PLATFORM) -> PlatformLimits:
 def load_sim_config(path: str | Path = DEFAULT_PLATFORM) -> SimConfig:
     raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     sim = raw.get("sim", {})
-    aero = replace(AeroParams(), mass_kg=float(raw["mass_kg"]),
-                   prop_efficiency=float(raw["energy"].get("prop_efficiency", 0.6)),
-                   motor_max_power_w=float(raw["energy"].get("motor_max_power_w", 1200.0)),
-                   avionics_power_w=float(raw["energy"].get("avionics_power_w", 15.0)),
-                   **{k: float(v) for k, v in sim.get("aero_overrides", {}).items()})
+    aero = replace(
+        AeroParams(),
+        mass_kg=float(raw["mass_kg"]),
+        prop_efficiency=float(raw["energy"].get("prop_efficiency", 0.6)),
+        motor_max_power_w=float(raw["energy"].get("motor_max_power_w", 1200.0)),
+        avionics_power_w=float(raw["energy"].get("avionics_power_w", 15.0)),
+        **{k: float(v) for k, v in sim.get("aero_overrides", {}).items()},
+    )
     cam = sim.get("camera", {})
     noise = sim.get("noise", {})
-    att_deg = noise.get("attitude_std_deg", [0.6, 0.6, 1.7])
+    r_deg, p_deg, y_deg = _vec3(noise.get("attitude_std_deg", (0.6, 0.6, 1.7)))
     return SimConfig(
         aero=aero,
         integration_dt_s=float(sim.get("integration_dt_s", 0.02)),
         sensor_period_s=float(sim.get("sensor_period_s", 0.1)),
         camera_period_s=float(sim.get("camera_period_s", 1.0)),
-        camera=default_intrinsics(int(cam.get("width", 160)), int(cam.get("height", 120)),
-                                  float(cam.get("hfov_deg", 70.0))),
+        camera=default_intrinsics(
+            int(cam.get("width", 160)),
+            int(cam.get("height", 120)),
+            float(cam.get("hfov_deg", 70.0)),
+        ),
         noise=SensorNoise(
-            gnss_pos_std_m=_vec3(noise.get("gnss_pos_std_m", [1.5, 1.5, 3.0])),
+            gnss_pos_std_m=_vec3(noise.get("gnss_pos_std_m", (1.5, 1.5, 3.0))),
             airspeed_std_mps=float(noise.get("airspeed_std_mps", 0.4)),
-            attitude_std_rad=tuple(math.radians(float(a)) for a in att_deg),  # type: ignore[arg-type]
+            attitude_std_rad=(math.radians(r_deg), math.radians(p_deg), math.radians(y_deg)),
             accel_std_mps2=float(noise.get("accel_std_mps2", 0.15)),
             gyro_std_radps=float(noise.get("gyro_std_radps", 0.005)),
         ),
@@ -135,12 +141,15 @@ def load_scenario(path: str | Path) -> Scenario:
     return Scenario(
         scenario_id=str(raw["scenario_id"]),
         world=WorldMap(map_id=str(world_raw["map_id"]), objects=objects),
-        mission=MissionCommand(mission_id=str(m["mission_id"]), text=str(m["text"]),
-                               issued_at=float(m.get("issued_at", 0.0))),
+        mission=MissionCommand(
+            mission_id=str(m["mission_id"]),
+            text=str(m["text"]),
+            issued_at=float(m.get("issued_at", 0.0)),
+        ),
         initial_position_ned=_vec3(init["position_ned"]),
         initial_heading_rad=_deg_or_rad(init, "heading"),
         initial_airspeed_mps=float(init["airspeed_mps"]),
-        wind_ned=_vec3(raw.get("wind_ned", (0, 0, 0))),
+        wind_ned=_vec3(raw.get("wind_ned", (0.0, 0.0, 0.0))),
         gust_std_mps=float(raw.get("gust_std_mps", 0.0)),
         sensor_delay_s=float(raw.get("sensor_delay_s", 0.0)),
         mass_scale=float(raw.get("mass_scale", 1.0)),
@@ -150,7 +159,6 @@ def load_scenario(path: str | Path) -> Scenario:
     )
 
 
-def wind_from(speed_mps: float, from_deg: float) -> tuple[float, float, float]:
-    """Wind vector (NED, where the air goes) for a wind blowing FROM compass direction from_deg."""
+def wind_from(speed_mps: float, from_deg: float) -> Vec3:
     to = math.radians(from_deg + 180.0)
     return (speed_mps * math.cos(to), speed_mps * math.sin(to), 0.0)
