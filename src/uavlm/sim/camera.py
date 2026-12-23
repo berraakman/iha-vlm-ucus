@@ -32,6 +32,7 @@ _KIND_COLORS: dict[str, tuple[int, int, int]] = {
     "tower": (60, 60, 60),
     "waypoint": (240, 200, 60),
     "water": (90, 140, 200),
+    "field": (126, 162, 88),
 }
 _TAG_COLORS: dict[str, tuple[int, int, int]] = {
     "red_roof": (200, 50, 40),
@@ -73,6 +74,8 @@ def ground_points(position_ned: tuple[float, float, float], rays: np.ndarray,
     """Intersect rays with the ground plane. Returns (N,2 north-east points, valid mask)."""
     pd = position_ned[2]
     down = rays[:, 2]
+    if pd >= -1e-6:
+        return np.zeros((len(rays), 2), dtype=float), np.zeros(len(rays), dtype=bool)
     valid = down > 1e-6
     s = np.where(valid, -pd / np.where(valid, down, 1.0), 0.0)
     pts = np.asarray(position_ned[:2]) + rays[:, :2] * s[:, None]
@@ -89,13 +92,18 @@ class GroundRenderer:
         self.world = world
         self.intr = intrinsics
         self.cloud_cover = max(0.0, min(1.0, cloud_cover))
-        rng = np.random.default_rng(seed + 7919)
+        rng = np.random.default_rng(abs(int(seed)) + 7919)
         # smooth cloud field fixed in the world (seeded): sum of random plane waves
         self._waves = [(rng.uniform(0.004, 0.012), rng.uniform(0, 2 * np.pi), rng.uniform(0, 2 * np.pi))
                        for _ in range(6)]
         # threshold so that ~cloud_cover of the map area is covered
-        gn, ge = np.meshgrid(np.linspace(-3000, 3000, 300), np.linspace(-3000, 3000, 300))
-        self._threshold = float(np.quantile(self.cloud_density(gn.ravel(), ge.ravel()), 1.0 - self.cloud_cover))
+        if self.cloud_cover <= 0.0:
+            self._threshold = 2.0
+        elif self.cloud_cover >= 1.0:
+            self._threshold = -1.0
+        else:
+            gn, ge = np.meshgrid(np.linspace(-3000, 3000, 300), np.linspace(-3000, 3000, 300))
+            self._threshold = float(np.quantile(self.cloud_density(gn.ravel(), ge.ravel()), 1.0 - self.cloud_cover))
 
     def cloud_density(self, n: np.ndarray, e: np.ndarray) -> np.ndarray:
         """Cloud field in [0, 1]; a ground point is hidden where it exceeds 1 - cloud_cover."""
@@ -128,7 +136,9 @@ class GroundRenderer:
             for tag in obj.tags:
                 color = _TAG_COLORS.get(tag, color)
             img[mask] = color
-        if self.cloud_cover > 0.0:
+        if self.cloud_cover >= 1.0:
+            img[:] = _CLOUD[None, :]
+        elif self.cloud_cover > 0.0:
             dens = self.cloud_density(n, e)
             alpha = np.clip((dens - self._threshold) / 0.05, 0.0, 1.0)[:, None]
             img = img * (1 - alpha) + _CLOUD[None, :] * alpha

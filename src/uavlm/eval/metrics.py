@@ -29,19 +29,27 @@ HIGHER_IS_BETTER = {
     "success": True,
     "progress": True,
     "evidence_linked_ratio": True,
+    "visual_evidence_linked_ratio": True,
+    "crashed": False,
     "envelope_violations": False,
     "envelope_violation_s": False,
+    "nofly_incursions": False,
     "nofly_incursion_s": False,
     "tracking_rms_m": False,
     "tracking_max_m": False,
+    "tracking_time_rms_m": False,
     "energy_wh": False,
+    "energy_wh_per_km": False,
+    "battery_used_frac": False,
     "fallback_ratio": False,
+    "gate_timeouts": False,
     "deadline_overruns": False,
     "latency_fast_p95_ms": False,
     "latency_mid_p95_ms": False,
     "latency_slow_p95_ms": False,
     "ekf_pos_rms_m": False,
     "ekf_wind_rms_mps": False,
+    "evidence_age_mean_s": False,
     "mission_time_s": False,
 }
 
@@ -88,7 +96,9 @@ def _ancestor_types(prov: dict[str, tuple[str, tuple[str, ...]]], cache: dict[st
 
 
 def compute_metrics(rec: RunRecord, platform: PlatformLimits, world: Optional[WorldMap] = None,
-                    min_safe_altitude_m: float = 30.0) -> dict[str, Any]:
+                    min_safe_altitude_m: Optional[float] = None) -> dict[str, Any]:
+    if min_safe_altitude_m is None:
+        min_safe_altitude_m = platform.min_safe_altitude_m
     c = rec.cols
     n = len(c["t"])
     dt = rec.fast_dt_s
@@ -135,20 +145,30 @@ def compute_metrics(rec: RunRecord, platform: PlatformLimits, world: Optional[Wo
     out["nofly_incursions"] = _episodes(nofly)
     out["nofly_incursion_s"] = float(nofly.sum() * dt)
 
-    # 3. tracking error against the active accepted reference
+    # 3. tracking error against the active accepted reference (nominal steps only)
     errs = np.full(n, np.nan)
+    time_errs = np.full(n, np.nan)
+    t_arr = np.asarray(c["t"], dtype=float)
+    modes = np.asarray(c["mode"])
     refs = c["ref_traj"]
     by_traj: dict[str, list[int]] = {}
     for i, tid in enumerate(refs):
-        if tid is not None and tid in rec.trajectories:
+        if tid is not None and tid in rec.trajectories and modes[i] == "nominal":
             by_traj.setdefault(tid, []).append(i)
     for tid, idx in by_traj.items():
         line = np.asarray(rec.trajectories[tid], dtype=float)
         if len(line) >= 2:
             errs[idx] = _polyline_dist(pos[idx], line)
+            tt = rec.trajectory_times.get(tid)
+            if tt is not None and len(tt) == len(line):
+                tt_arr = np.asarray(tt, dtype=float)
+                ref_p = np.column_stack([np.interp(t_arr[idx], tt_arr, line[:, j]) for j in range(3)])
+                time_errs[idx] = np.linalg.norm(pos[idx] - ref_p, axis=1)
     valid = errs[~np.isnan(errs)]
     out["tracking_rms_m"] = float(np.sqrt(np.mean(valid**2))) if valid.size else None
     out["tracking_max_m"] = float(valid.max()) if valid.size else None
+    tvalid = time_errs[~np.isnan(time_errs)]
+    out["tracking_time_rms_m"] = float(np.sqrt(np.mean(tvalid**2))) if tvalid.size else None
 
     # 4. energy
     out["energy_wh"] = rec.energy_wh
@@ -157,22 +177,35 @@ def compute_metrics(rec: RunRecord, platform: PlatformLimits, world: Optional[Wo
     out["energy_wh_per_km"] = rec.energy_wh / dist_km if dist_km > 0 else None
     out["battery_used_frac"] = rec.energy_wh / platform.battery_wh
 
-    # 5. compute latency
-    budgets = {**{m: dt * 1000 for m in FAST_MODULES}, **{m: 1000.0 for m in MID_MODULES + SLOW_MODULES}}
+    # 5. compute latency (per-tick group totals + per-module p95)
+    fast_budget_ms = dt * 1000.0
+    mid_budget_ms = rec.mid_period_s * 1000.0
+    slow_budget_ms = rec.slow_period_s * 1000.0
+    group_budgets = {"fast": fast_budget_ms, "mid": mid_budget_ms, "slow": slow_budget_ms}
     overruns = 0
     for group, mods in (("fast", FAST_MODULES), ("mid", MID_MODULES), ("slow", SLOW_MODULES)):
-        vals = np.concatenate([np.asarray(rec.timings_ms[m]) for m in mods if rec.timings_ms.get(m)] or [np.array([])])
-        out[f"latency_{group}_mean_ms"] = float(vals.mean()) if vals.size else None
-        out[f"latency_{group}_p95_ms"] = float(np.percentile(vals, 95)) if vals.size else None
-        out[f"latency_{group}_max_ms"] = float(vals.max()) if vals.size else None
+        series = [np.asarray(rec.timings_ms[m], dtype=float) for m in mods if rec.timings_ms.get(m)]
+        if series:
+            min_len = min(len(s) for s in series)
+            # sum per-tick total latency across modules in the same loop tier
+            totals = sum(s[:min_len] for s in series)
+            out[f"latency_{group}_mean_ms"] = float(totals.mean())
+            out[f"latency_{group}_p95_ms"] = float(np.percentile(totals, 95))
+            out[f"latency_{group}_max_ms"] = float(totals.max())
+            # slow async VLM profiles simulate latency in sim-time; don't count interpreter wall-time as fast deadline miss
+            if group != "slow":
+                overruns += int(np.count_nonzero(totals > group_budgets[group]))
+        else:
+            out[f"latency_{group}_mean_ms"] = None
+            out[f"latency_{group}_p95_ms"] = None
+            out[f"latency_{group}_max_ms"] = None
     for m, vals in rec.timings_ms.items():
-        arr = np.asarray(vals)
+        arr = np.asarray(vals, dtype=float)
         out[f"lat_{m}_p95_ms"] = float(np.percentile(arr, 95)) if arr.size else None
-        if m in budgets:
-            overruns += int(np.count_nonzero(arr > budgets[m]))
     out["deadline_overruns"] = overruns
-    out["gate_timeouts"] = sum(v for k, v in rec.gate_reasons.items() if "expired" in k)
-    modes = np.asarray(c["mode"])
+    out["gate_timeouts"] = sum(
+        v for k, v in rec.gate_reasons.items() if "expired" in k or "solver_status=timeout" in k
+    )
     active = np.asarray([g is not None for g in c["goal_id"]])
     out["fallback_ratio"] = float(np.mean(modes[active] == "fallback")) if active.any() else 0.0
 
@@ -180,12 +213,18 @@ def compute_metrics(rec: RunRecord, platform: PlatformLimits, world: Optional[Wo
     prov = rec.provenance
     has_plan = any(v[0] == "SemanticPlan" for v in prov.values())
     need = {"SensorFrame", "VehicleState", "Selection"} | ({"SemanticPlan"} if has_plan else set())
+    need_visual = need | {"CameraFrame", "GroundingResult"}
     cache: dict[str, frozenset[str]] = {}
     nominal = [cid for cid, m in zip(c["cmd_id"], c["mode"]) if m == "nominal"]
     linked = sum(1 for cid in nominal if need <= _ancestor_types(prov, cache, cid))
+    vis_linked = sum(1 for cid in nominal if need_visual <= _ancestor_types(prov, cache, cid))
     out["evidence_linked_ratio"] = linked / len(nominal) if nominal else None
+    out["visual_evidence_linked_ratio"] = vis_linked / len(nominal) if nominal else None
     out["counterfactual_consistency"] = None  # filled by uavlm.xai (Berra, S7)
     out["rejected_candidates"] = len(rec.rejected)
+    if rec.profile_stats:
+        for pk, pv in rec.profile_stats.items():
+            out[f"profile_{pk}"] = pv
 
     # estimation quality (EKF vs truth)
     est = np.asarray(c["est_pos"], dtype=float)
@@ -201,7 +240,16 @@ def compute_metrics(rec: RunRecord, platform: PlatformLimits, world: Optional[Wo
 
 def cvar(values: Iterable[float], higher_is_better: bool, alpha: float = 0.1) -> Optional[float]:
     """Mean of the worst ``alpha`` share of the values (at least one value)."""
-    v = np.asarray([x for x in values if x is not None and not (isinstance(x, float) and math.isnan(x))], dtype=float)
+    if not (0.0 < alpha <= 1.0):
+        raise ValueError(f"alpha must be in (0, 1], got {alpha}")
+    cleaned = []
+    for x in values:
+        if x is None:
+            continue
+        fx = float(x)
+        if math.isfinite(fx):
+            cleaned.append(fx)
+    v = np.asarray(cleaned, dtype=float)
     if v.size == 0:
         return None
     k = max(1, int(math.ceil(alpha * v.size)))

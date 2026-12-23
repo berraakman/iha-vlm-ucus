@@ -55,6 +55,8 @@ def describe_direction(bearing_deg: float) -> str:
 # Map tags that describe how an object looks from above (prior map knowledge, not simulator truth).
 LOOKS: dict[str, str] = {
     "red_roof": "red roof",
+    "blue_roof": "blue roof",
+    "green_roof": "green roof",
     "helipad_h": "grey square pad with a white H",
     "over_river": "brown deck across a river",
 }
@@ -77,19 +79,27 @@ def names_of(obj) -> list[str]:  # noqa: ANN001  (WorldObject)
     return [obj.name] + [t[len(ALIAS_PREFIX):] for t in obj.tags if t.startswith(ALIAS_PREFIX)]
 
 
+def _name_pattern(name: str) -> str:
+    n = re.escape(normalize_tr(name))
+    if len(name) > 3 and normalize_tr(name)[-1] in "pçtk":
+        stem = re.escape(normalize_tr(name)[:-1])
+        return rf"(?<!\w)(?:{n}|{stem}[bcçdgğptk]?)"
+    return rf"(?<!\w){n}"
+
+
 def mentioned(obj, text: str) -> bool:  # noqa: ANN001
     """Is the object named in the text? Suffixes are fine ('depoyu' names 'depo'); a final p/ç/t/k may soften
-    ('ağaç' -> 'ağacı'), so the name without its last letter is accepted for those."""
+    ('ağaç' -> 'ağacı'), while word-start boundaries prevent false hits like 'ev' inside 'görev'."""
     t = normalize_tr(text)
     for name in names_of(obj):
-        n = normalize_tr(name)
-        if n in t or (len(n) > 3 and n[-1] in "pçtk" and n[:-1] in t):
+        if re.search(_name_pattern(name), t):
             return True
     return False
 
 
-_OBSERVE_VERBS = ("gözlemle", "gözlem yap", "incele", "gözetle", "kontrol et", "fotoğrafla", "izle")
+_OBSERVE_VERBS = ("gözlemle", "gözlem yap", "incele", "gözetle", "kontrol et", "fotoğrafla", "izle", "tara")
 _GOTO_VERBS = ("git", "geç", "uç", "ulaş", "dön", "var")
+_VERB_ENDINGS = r"(?:y?[ıiuü]p|y?[ıiuü]n(?:[ıiuü]z)?|y?[ae]r[ae]k|y?[ae]l[ıi]m)?(?!\w)"
 
 
 def mention_pos(obj, text: str) -> Optional[int]:  # noqa: ANN001
@@ -97,23 +107,30 @@ def mention_pos(obj, text: str) -> Optional[int]:  # noqa: ANN001
     t = normalize_tr(text)
     ends = []
     for name in names_of(obj):
-        n = normalize_tr(name)
-        for cand in (n, n[:-1] if len(n) > 3 and n[-1] in "pçtk" else None):
-            if cand and cand in t:
-                ends.append(t.index(cand) + len(cand))
-                break
+        m = re.search(_name_pattern(name), t)
+        if m:
+            ends.append(m.end())
     return min(ends) if ends else None
 
 
 def mission_verb(obj, text: str) -> Optional[str]:  # noqa: ANN001
-    """Turkish is verb-final: the first verb after the object's mention is its verb ('depoyu ve köprüyü gözlemle'
-    -> both observe). Returns 'observe', 'goto' or None."""
+    """Turkish is verb-final: the first command verb in the same clause after the object's mention is its verb
+    ('depoyu ve köprüyü gözlemle' -> both observe). Returns 'observe', 'goto' or None."""
     start = mention_pos(obj, text)
     if start is None:
         return None
-    t = normalize_tr(text)[start:]
-    hits = [(m.start(), kind) for kind, verbs in (("observe", _OBSERVE_VERBS), ("goto", _GOTO_VERBS))
-            for m in re.finditer(r"\b(?:" + "|".join(verbs) + ")", t)]
+    rest = normalize_tr(text)[start:]
+    clause = _CLAUSE_SPLIT.split(rest, maxsplit=1)[0]
+    obs_re = re.compile(r"\b(?:" + "|".join(_OBSERVE_VERBS) + r")" + _VERB_ENDINGS)
+    goto_re = re.compile(r"\b(?:" + "|".join(("git", "geç", "uç", "ulaş", "dön")) + r")" + _VERB_ENDINGS)
+    hits: list[tuple[int, str]] = []
+    for m in obs_re.finditer(clause):
+        hits.append((m.start(), "observe"))
+    for m in goto_re.finditer(clause):
+        hits.append((m.start(), "goto"))
+    # existential "var" ("yangın var") is not a goto command; only accept "var" with command suffix or clause end
+    for m in re.finditer(r"\bvar(?:[ıi]p|[ıi]n(?:[ıi]z)?|arak|alım)(?!\w)", clause):
+        hits.append((m.start(), "goto"))
     return min(hits)[1] if hits else None
 
 
@@ -145,13 +162,16 @@ def _commands(text: str) -> list[tuple[str, str]]:
 
 
 def _target_form(obj: WorldObject) -> str:
-    """Regex for the object's name as a direct target: 'depoyu', 'köprüye', 'köprünün üzerinden'."""
+    """Regex for the object's name as a direct target: 'depoyu', 'köprüye', 'tarla bölgesini', 'wp1 noktasına'."""
     stems = []
     for name in names_of(obj):
         n = re.escape(normalize_tr(name))
         soft = {"p": "b", "ç": "c", "t": "d", "k": "ğ"}.get(n[-1])
         stems.append(f"(?:{n}|{n[:-1]}{soft})" if soft and len(n) > 3 else n)
-    return rf"\b(?:{'|'.join(stems)})(?:[yn]?[ıiuüae]|n?[ıiuü]n (?:üzerinden|üstünden))(?!\w)"
+    return (
+        rf"\b(?:{'|'.join(stems)})"
+        r"(?:'?[yn]?[ıiuüae]|n?[ıiuü]n (?:üzerinden|üstünden)| (?:bölgesini|bölgesine|noktasını|noktasına|alanını|alanına))(?!\w)"
+    )
 
 
 def commanded_targets(world: WorldMap, text: str) -> list[WorldObject]:

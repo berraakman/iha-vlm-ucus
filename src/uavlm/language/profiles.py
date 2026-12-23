@@ -56,6 +56,8 @@ class _Pending:
     ready_at: float
     capture_time: float
     before: Optional[SemanticPlan]  # inner interpreter's last plan, restored if this answer is rejected
+    stale: bool = False
+    timed_out: bool = False
 
 
 class ProfiledInterpreter:
@@ -115,8 +117,14 @@ class ProfiledInterpreter:
         if self.config.profile == "P0":
             self.stats.blind_distance_m += latency * math.hypot(*state.velocity_ned[:2])
             delay = 0.0
+        capture_t = camera.capture_time if camera else now
+        # do not block simulation for 120 s on a stalled backend: abort at deadline_s
+        timed_out = self.config.profile != "P0" and (now + delay - capture_t) > self.config.deadline_s
+        effective_ready = min(now + delay, capture_t + self.config.deadline_s + 1e-3) if timed_out else now + delay
+        last_call = getattr(self.inner, "last_call", None)
+        is_stale = bool(getattr(last_call, "stale", False))
         self._last_start = now
-        self._pending = _Pending(plan, now + delay, camera.capture_time if camera else now, before)
+        self._pending = _Pending(plan, effective_ready, capture_t, before, stale=is_stale, timed_out=timed_out)
 
     def _release(self, now: float) -> None:
         p = self._pending
@@ -125,7 +133,7 @@ class ProfiledInterpreter:
         self._pending = None
         age = now - p.capture_time
         self.stats.ages_s.append(age)
-        if age > self.config.deadline_s:
+        if p.timed_out or age > self.config.deadline_s or p.stale:
             self.stats.rejected += 1
             self.inner.restore(p.before)
             self._waiting.setdefault("rejected", now)

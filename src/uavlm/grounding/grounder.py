@@ -69,6 +69,8 @@ class EvidenceClaimGrounder:
                 claim_id=c.claim_id, status=status, calibrated_confidence=self.calibration[status],
                 evidence_ids=(cov.header.msg_id,) if cov else (), evidence_age_s=age,
                 visible_fraction=cov.visible_fraction if cov else 0.0, reason=reason,
+                subject=c.subject, relation=c.relation, region_center_ne=c.region_center_ne,
+                region_radius_m=c.region_radius_m, horizon_s=c.horizon_s,
             ))
         return GroundingResult(
             header=Header(msg_id=f"GR-{next(self._ids):06d}", source=self.source, stamp=now,
@@ -84,17 +86,19 @@ class EvidenceClaimGrounder:
         if age > limit:
             return ClaimStatus.STALE, f"görüntü {age:.0f} s eski (sınır {limit:.0f} s)"
         obj = world.find(c.subject)
-        if c.relation == "visible":
+        if c.relation in ("visible", "located_at"):
             if c.region_center_ne is None:
                 return ClaimStatus.UNKNOWN, "iddianın yerdeki konumu hesaplanamadı"
             if obj is None:
                 return self._unmapped(c, seen)
             d = math.dist(c.region_center_ne, obj.position_ned[:2])
-            if d <= map_gate_m(obj):
-                return ClaimStatus.SUPPORTED, f"harita konumuyla uyumlu ({d:.0f} m)"
-            if d <= cfg.far_m:
+            if d > cfg.far_m:
+                return ClaimStatus.CONTRADICTED, f"haritadaki yerinden {d:.0f} m uzakta; bu nesne olamaz"
+            if d > map_gate_m(obj):
                 return ClaimStatus.CONFLICT, f"haritadaki yerinden {d:.0f} m uzakta görüldü"
-            return ClaimStatus.CONTRADICTED, f"haritadaki yerinden {d:.0f} m uzakta; bu nesne olamaz"
+            if c.relation == "visible" and cov is not None and obj.object_id not in cov.visible_object_ids:
+                return ClaimStatus.CONFLICT, "kapsama bu nesneyi karede görünür saymıyor (bulut/kapsama dışı)"
+            return ClaimStatus.SUPPORTED, f"harita konumuyla uyumlu ({d:.0f} m)"
         if obj is None:
             return ClaimStatus.UNKNOWN, "nesne haritada yok"
         if c.relation not in ("not_visible", "occluded"):
@@ -110,8 +114,13 @@ class EvidenceClaimGrounder:
     def _unmapped(self, c: Claim, seen: float) -> tuple[ClaimStatus, str]:
         """An object the map does not know: a second, different frame must see it at the same place."""
         assert c.region_center_ne is not None
-        frame = c.source_frame_id or c.claim_id
-        self._unknown[(frame, c.region_center_ne)] = seen
+        if not c.source_frame_id:
+            return ClaimStatus.UNKNOWN, "haritada yok, kaynak kare kimliği eksik"
+        # prune entries older than the confirmation window to bound memory
+        cutoff = seen - self.config.confirm_window_s
+        for key in [k for k, t in self._unknown.items() if t < cutoff]:
+            del self._unknown[key]
+        self._unknown[(c.source_frame_id, c.region_center_ne)] = seen
         frames = {f for (f, place), t in self._unknown.items()
                   if abs(seen - t) <= self.config.confirm_window_s
                   and math.dist(place, c.region_center_ne) <= self.config.confirm_radius_m}

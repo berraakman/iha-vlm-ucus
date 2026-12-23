@@ -11,13 +11,14 @@ Design decisions (Berra, 2026-12-21):
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 Phase = Literal["transit", "search", "observe", "return", "done"]
-GoalKind = Literal["goto", "observe", "return"]
+GoalKind = Literal["goto", "observe", "survey", "return"]
 Relation = Literal["visible", "not_visible", "occluded"]
 
 UNKNOWN_OBJECT = "unknown_object"
@@ -52,6 +53,8 @@ class VlmClaim(BaseModel):
             if len(self.bbox) != 4:
                 raise ValueError(f"bbox of '{self.object}' must have 4 numbers [x1, y1, x2, y2]")
             x1, y1, x2, y2 = self.bbox
+            if not all(math.isfinite(v) for v in (x1, y1, x2, y2)):
+                raise ValueError(f"bbox of '{self.object}' must contain finite numbers")
             if not (x2 > x1 and y2 > y1):
                 raise ValueError(f"bbox of '{self.object}' must satisfy x2 > x1 and y2 > y1")
         return self

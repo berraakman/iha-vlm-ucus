@@ -5,7 +5,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const deg = (r) => (r * 180) / Math.PI;
 const fmt = (v, d = 1) => (v === null || v === undefined || Number.isNaN(v) ? "–" : Number(v).toFixed(d));
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const SVGNS = "http://www.w3.org/2000/svg";
 
 const STATUS = {
@@ -139,6 +139,7 @@ $("#run-filter").addEventListener("input", renderRunList);
 async function openRun(id) {
   if (R && R.id === id) return;
   playing = false;
+  lastCam = null;
   $("#play").textContent = "▶";
   const base = `/runs/${id}`;
   const [traceTxt, truthTxt, metrics, tracker] = await Promise.all([
@@ -380,6 +381,26 @@ function objName(id) {
   const o = R.scenario?.world?.objects?.find((x) => x.object_id === id);
   return o ? o.name : id;
 }
+function goalObjName(goalId, targetNed) {
+  const suffix = String(goalId ?? "").split("-").slice(1).join("-");
+  if (suffix) return objName(suffix);
+  const objs = R.scenario?.world?.objects ?? [];
+  let pos = targetNed;
+  if (!pos) {
+    const found = R.goals.find((x) => x.g.goal_id === goalId)?.g
+      || R.plans.flatMap((x) => x.p.subgoals || []).find((g) => g.goal_id === goalId);
+    pos = found?.target_ned;
+  }
+  if (pos && objs.length) {
+    let best = null, bestD = Infinity;
+    for (const o of objs) {
+      const d = Math.hypot(o.position_ned[0] - pos[0], o.position_ned[1] - pos[1]);
+      if (d < bestD) { bestD = d; best = o; }
+    }
+    if (best && bestD < 50) return best.name;
+  }
+  return goalId || "–";
+}
 let lastCam = null;
 function renderSide() {
   // camera
@@ -399,12 +420,12 @@ function renderSide() {
   $("#goals").innerHTML = order.map((sg, i) => {
     const st = goalStatusAt(sg.goal_id);
     const info = R.tracker?.goals?.[sg.goal_id] ?? {};
-    const obj = objName(sg.goal_id.split("-").slice(1).join("-"));
+    const obj = goalObjName(sg.goal_id, sg.target_ned);
     let detail = GOAL_TR[st] ?? st;
     if (st === "active" && info.activated_at !== null) detail += ` · ${fmt(T - info.activated_at, 0)} s`;
     if (["completed", "timeout", "skipped"].includes(st)) detail += ` · t=${fmt(info.finished_at, 0)} s · ${trNote(info.note)}`;
     const bar = st === "completed" ? 100 : 0;
-    return `<li class="${st}"><span class="n">${st === "completed" ? "✓" : i + 1}</span><div>
+    return `<li class="${esc(st)}"><span class="n">${st === "completed" ? "✓" : i + 1}</span><div>
       <div class="t">${esc(obj)} — ${esc(KIND_TR[sg.kind] ?? sg.kind)}</div><div class="d">${esc(detail)}</div>
       ${bar ? `<div class="bar"><i style="width:${bar}%"></i></div>` : ""}</div></li>`;
   }).join("") || `<li class="muted">Plan yok</li>`;
@@ -436,7 +457,7 @@ function renderGauges() {
     ["Yatış", `${fmt(deg(x.rpy[0]), 0)}° <small>/ ${fmt(deg(P?.bank_max_rad ?? 0), 0)}°</small>`, ""],
     ["Uçuş yolu açısı", `${fmt(x.gamma)}°`, "havaya göre"],
     ["Harcanan enerji", `${fmt(x.energy, 2)} <small>Wh</small>`, P ? `batarya %${fmt((100 * x.energy) / P.battery_wh)}` : ""],
-    ["Kontrol modu", c ? `<span class="mode-${c.mode}">${c.mode === "nominal" ? "Normal" : "Bekleme (loiter)"}</span>` : "–",
+    ["Kontrol modu", c ? `<span class="mode-${esc(c.mode)}">${c.mode === "nominal" ? "Normal" : "Bekleme (loiter)"}</span>` : "–",
       c && c.mode === "fallback" ? esc(trNote(c.reason)) : ""],
     ["Rüzgâr (gerçek / EKF)", `${fmt(ws)} <small>/ ${fmt(es)} m/s</small>`, `${fmt(wf, 0)}° / ${fmt(ef, 0)}°'den`],
     ["EKF", `${fmt(epos)} <small>m hata</small>`, s ? `kanıt yaşı ${fmt((s.time - s.last_measurement_time) * 1000, 0)} ms` : ""],
@@ -505,8 +526,9 @@ function buildLog() {
   const ev = [];
   const tr = R.tracker || {};
   for (const e of tr.events ?? []) {
-    const txt = e.note === "activated" ? `${objName(e.goal_id.split("-").slice(1).join("-"))}: adım başladı`
-      : `${objName(e.goal_id.split("-").slice(1).join("-"))}: ${GOAL_TR[e.status] ?? e.status} (${trNote(e.note)})`;
+    const label = goalObjName(e.goal_id);
+    const txt = e.note === "activated" ? `${label}: adım başladı`
+      : `${label}: ${GOAL_TR[e.status] ?? e.status} (${trNote(e.note)})`;
     ev.push([e.t, txt]);
   }
   for (const m of tr.mode_changes ?? []) ev.push([m.t, m.mode === "fallback" ? `Komut kapısı yedek komuta (loiter) geçti: ${trNote(m.reason)}` : "Komut kapısı: normal komut"]);
@@ -514,7 +536,7 @@ function buildLog() {
   for (const r of rej.slice(0, 200)) ev.push([r.t, `Aday elendi ${r.traj_id}: ${r.first_violation}`]);
   if (R.plans[0]) ev.push([R.plans[0].t, `Plan geldi: ${R.plans[0].p.subgoals.length} alt hedef (${R.plans[0].p.model_name || "model"})`]);
   ev.sort((a, b) => a[0] - b[0]);
-  $("#log").innerHTML = ev.map(([t, s]) => `<li data-t="${t}"><span class="tt">${fmt(t)} s</span><span>${esc(s)}</span></li>`).join("")
+  $("#log").innerHTML = ev.map(([t, s]) => `<li data-t="${esc(t)}"><span class="tt">${fmt(t)} s</span><span>${esc(s)}</span></li>`).join("")
     || `<li class="muted">Olay yok</li>`;
 }
 function renderLog() {

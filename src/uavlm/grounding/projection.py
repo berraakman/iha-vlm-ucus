@@ -90,7 +90,8 @@ def slant_range_m(n: float, e: float, camera: CameraFrame) -> float:
 
 
 def apparent_radius_px(obj: WorldObject, camera: CameraFrame) -> float:
-    return camera.intrinsics.fx * obj.radius_m / max(1.0, slant_range_m(obj.position_ned[0], obj.position_ned[1], camera))
+    visual_radius_m = min(obj.radius_m, 8.0) if "no_fly" in obj.tags else obj.radius_m
+    return camera.intrinsics.fx * visual_radius_m / max(1.0, slant_range_m(obj.position_ned[0], obj.position_ned[1], camera))
 
 
 def expected_in_view(obj: WorldObject, camera: CameraFrame, margin: float = 0.05,
