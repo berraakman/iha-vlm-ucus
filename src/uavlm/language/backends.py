@@ -50,7 +50,7 @@ class OllamaBackend:
         model: str,
         host: Optional[str] = None,
         temperature: float = 0.0,
-        num_ctx: int = 8192,
+        num_ctx: Optional[int] = None,  # sent only when set: a different value makes a shared server reload the model
         think: bool = False,
         timeout_s: float = 120.0,
         max_tokens: int = 1024,  # normal answers are 200-400 tokens; stops runaway generation
@@ -59,7 +59,9 @@ class OllamaBackend:
 
         self.model = model
         self._client = ollama.Client(host=host, timeout=timeout_s)
-        self._options = {"temperature": temperature, "num_ctx": num_ctx, "num_predict": max_tokens}
+        self._options: dict[str, float] = {"temperature": temperature, "num_predict": max_tokens}
+        if num_ctx is not None:
+            self._options["num_ctx"] = num_ctx
         self._think = think
 
     def generate(self, system: str, user: str, image: Optional[np.ndarray]) -> VlmReply:

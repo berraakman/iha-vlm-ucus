@@ -17,9 +17,11 @@ from uavlm.interfaces import (
     CameraFrame, Claim, Header, MissionCommand, SemanticPlan, SubGoal, SubGoalKind, VehicleState, WorldMap,
     WorldObject,
 )
-from uavlm.grounding.projection import box_footprint, compass_tr, ground_to_pixel, in_image
+from uavlm.grounding.projection import box_footprint, compass_tr, expected_in_view, map_gate_m
 from uavlm.language.backends import BackendError, VlmBackend, VlmReply
-from uavlm.language.prompt import NO_FLY_TAG, build_prompt, mentioned, mission_verb, normalize_tr
+from uavlm.language.prompt import (
+    NO_FLY_TAG, build_prompt, commanded_targets, mentioned, mission_verb, normalize_tr, unmapped_clauses,
+)
 from uavlm.language.schema import UNKNOWN_OBJECT, VlmOutput, VlmOutputError, parse_vlm_output
 
 SOURCE = "M03-M05"
@@ -45,6 +47,8 @@ class InterpreterConfig:
     prompt_name: str = "scene_v5"
     max_retries: int = 1
     accept_radius_m: float = 40.0
+    observe_radius_m: float = 150.0  # the aircraft turns with >= 91 m radius: 4 s inside 40 m is impossible
+    cruise_altitude_m: float = 100.0  # ground objects are flown over at this height, never at down = 0
     observe_duration_s: float = 4.0
     claim_radius_m: float = 30.0  # until bbox projection gives a real footprint size
     max_image_side: Optional[int] = None  # downscale the copy sent to the VLM (bbox is 0..1000, size-independent)
@@ -82,9 +86,17 @@ class VlmSceneInterpreter:
         self._goal_ids: dict[tuple[str, str], str] = {}
         self._completed: list[str] = []  # goal ids reported done by the MissionTracker
         self._last_plan: Optional[SemanticPlan] = None
+        self._mission_id: Optional[str] = None
         self.last_call: Optional[CallRecord] = None
 
     # ------------------------------------------------------------------ MissionTracker hook
+    def snapshot(self) -> Optional[SemanticPlan]:
+        """Last accepted plan; a caller that rejects an answer as too late gives it back to restore()."""
+        return self._last_plan
+
+    def restore(self, plan: Optional[SemanticPlan]) -> None:
+        self._last_plan = plan
+
     def set_completed(self, goal_ids: Iterable[str]) -> None:
         """Called by the runtime (Dilara's MissionTracker) with the goal ids already achieved."""
         self._completed = list(goal_ids)
@@ -98,11 +110,15 @@ class VlmSceneInterpreter:
         self._goal_ids.clear()
         self._completed = []
         self._last_plan = None
+        self._mission_id = None
 
     # ------------------------------------------------------------------ main entry
     def interpret(
         self, mission: MissionCommand, camera: Optional[CameraFrame], state: VehicleState, world: WorldMap
     ) -> SemanticPlan:
+        if self._mission_id is not None and self._mission_id != mission.mission_id:
+            self.reset()  # Berra, 2026-12-23: a stale plan must never come from the previous mission
+        self._mission_id = mission.mission_id
         self._seq += 1
         record = CallRecord(plan_id=f"plan-{self._seq:05d}")
         self.last_call = record
@@ -130,10 +146,12 @@ class VlmSceneInterpreter:
                 output = self._merge_redundant_goto(output, world)
                 output = self._fix_return_phase(output, steps_dropped=bool(record.dropped_steps))
                 self._check_steps(output, world)
+                self._check_mission_steps(output, world, mission.text)
                 output = self._filter_no_fly_notes(output, world, mission.text)
                 break
             except VlmOutputError as err:
                 record.errors.append(str(err))
+                record.fixed_phase = None  # belongs to the rejected answer
                 output = None
                 user = (
                     f"{prompt.user}\n\nYour previous answer was invalid: {err}\n"
@@ -185,9 +203,9 @@ class VlmSceneInterpreter:
             if c.relation == "visible" and centre is not None:
                 dn, de = centre[0] - mn, centre[1] - me
                 d = math.hypot(dn, de)
-                if d > max(self.config.map_shift_min_m, 1.5 * obj.radius_m):
+                if d > map_gate_m(obj, self.config.map_shift_min_m):
                     notes.append(f"{obj.name} haritadaki yerinden {d:.0f} m {compass_tr(dn, de)} görüldü.")
-            elif c.relation == "not_visible" and in_image(ground_to_pixel(mn, me, camera), camera, self.config.map_margin):
+            elif c.relation == "not_visible" and expected_in_view(obj, camera, self.config.map_margin):
                 notes.append(f"Harita {obj.name} nesnesini görüş alanında gösteriyor ama görünmüyor.")
         record.map_notes = notes
         if len(kept) == len(output.claims) and not notes:
@@ -281,6 +299,9 @@ class VlmSceneInterpreter:
             kept.append(g)
         if not dropped:
             return output, [], []
+        # Berra, 2026-12-23: name the missing target in the mission's own words, once, whatever id the model invented
+        quoted = [f'Görevdeki hedef haritada yok ("{c}"); adım çıkarıldı.' for c in unmapped_clauses(world, mission_text)]
+        notes = quoted or list(dict.fromkeys(notes))
 
         def contradicts(note: str) -> bool:
             """Berra, 2026-12-22: only the code's note stays; the model's own note about a dropped step either
@@ -311,6 +332,21 @@ class VlmSceneInterpreter:
             raise VlmOutputError(
                 f"the mission asks to OBSERVE {', '.join(wrong)}, not just fly there: use kind 'observe' for it "
                 "and keep the mission's verb for every step"
+            )
+
+    def _check_mission_steps(self, output: VlmOutput, world: WorldMap, mission_text: str) -> None:
+        """Berra, 2026-12-23: a target the mission clearly commands must be planned or completed; otherwise the model is
+        re-asked (found: Qwen 9B answered only 'return home' with the bridge still to do, 8/8). Code never adds the step."""
+        planned = {o.object_id for g in output.subgoals if g.kind in ("goto", "observe")
+                   and (o := self._resolve(world, g.target)) is not None}
+        done = {target for (kind, target), gid in self._goal_ids.items()
+                if kind in ("goto", "observe") and gid in self._completed}
+        missing = [o.object_id for o in commanded_targets(world, mission_text)
+                   if o.kind != "home" and NO_FLY_TAG not in o.tags and o.object_id not in planned | done]
+        if missing:
+            raise VlmOutputError(
+                f"the mission also asks for {', '.join(missing)} and it is not listed under 'Completed steps': "
+                "add the missing step(s) to subgoals in the mission's order"
             )
 
     def _filter_no_fly_notes(self, output: VlmOutput, world: WorldMap, mission_text: str) -> VlmOutput:
@@ -432,11 +468,12 @@ class VlmSceneInterpreter:
                 SubGoal(
                     goal_id=gid,
                     kind=SubGoalKind(g.kind),
-                    target_ned=obj.position_ned,
-                    accept_radius_m=max(self.config.accept_radius_m, obj.radius_m),
+                    target_ned=self._flight_target(obj),
+                    accept_radius_m=max(self.config.observe_radius_m if g.kind == "observe" else self.config.accept_radius_m,
+                                        obj.radius_m),
                     min_duration_s=self.config.observe_duration_s if g.kind == "observe" else 0.0,
                     priority=prio,
-                    claim_ids=tuple(cl.claim_id for cl in claims if cl.subject == obj.object_id),
+                    claim_ids=tuple(cl.claim_id for cl in claims if self._supports(cl, obj)),
                 )
             )
         return SemanticPlan(
@@ -450,6 +487,16 @@ class VlmSceneInterpreter:
             latency_s=latency,
         )
 
+    def _flight_target(self, obj: WorldObject) -> tuple[float, float, float]:
+        n, e, d = obj.position_ned
+        return (n, e, d if d < -20.0 else -self.config.cruise_altitude_m)  # airborne waypoints keep their height
+
+    def _supports(self, claim: Claim, obj: WorldObject) -> bool:
+        """Only a sighting at the mapped place supports a goal. The MissionTracker cancels a goal whose claims are all
+        contradicted, so one wrong 'visible' must not be linked to it."""
+        return (claim.subject == obj.object_id and claim.relation == "visible" and claim.region_center_ne is not None
+                and math.dist(claim.region_center_ne, obj.position_ned[:2]) <= map_gate_m(obj, self.config.map_shift_min_m))
+
     def _stale_plan(self, header: Header, mission: MissionCommand, latency: float, errors: list[str]) -> SemanticPlan:
         note = f"{STALE_NOTE} ({errors[-1]})" if errors else STALE_NOTE
         if self._last_plan is None:
@@ -457,8 +504,15 @@ class VlmSceneInterpreter:
                 header=header, mission_id=mission.mission_id, phase="search", subgoals=(), claims=(),
                 uncertainties=(note,), model_name=self.backend.model, latency_s=latency,
             )
+        # Berra, 2026-12-23: steps finished since the last valid plan must not come back
+        left = tuple(g for g in self._last_plan.subgoals if g.goal_id not in self._completed)
+        phase = self._last_plan.phase
+        if len(left) != len(self._last_plan.subgoals):
+            phase = "done" if not left else "return" if left[0].kind is SubGoalKind.RETURN else "transit"
         return replace(
             self._last_plan,
+            phase=phase,
+            subgoals=left,
             header=replace(header, parent_ids=header.parent_ids + (self._last_plan.header.msg_id,)),
             uncertainties=self._last_plan.uncertainties + (note,),
             latency_s=latency,

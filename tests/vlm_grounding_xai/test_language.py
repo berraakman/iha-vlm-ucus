@@ -100,7 +100,7 @@ def test_valid_answer_becomes_plan_with_header_and_targets() -> None:
     plan = run(interp)
     assert plan.phase == "observe"
     assert [g.kind for g in plan.subgoals] == [SubGoalKind.OBSERVE, SubGoalKind.GOTO, SubGoalKind.RETURN]
-    assert plan.subgoals[0].target_ned == (620.0, 280.0, 0.0)
+    assert plan.subgoals[0].target_ned == (620.0, 280.0, -100.0)
     assert plan.subgoals[0].min_duration_s > 0 and plan.subgoals[1].min_duration_s == 0
     assert plan.claims[0].subject == "depot"  # name resolved to id
     assert plan.subgoals[0].claim_ids == (plan.claims[0].claim_id,)
@@ -185,6 +185,7 @@ def test_dropping_an_unfinished_step_is_invalid() -> None:
 
 def test_done_phase_needs_empty_plan() -> None:
     interp, _ = make([answer([("return", "home")], phase="done"), answer([], phase="done")])
+    interp.mark_completed_steps(FULL)
     plan = run(interp)
     assert plan.phase == "done" and plan.subgoals == ()
 
@@ -224,6 +225,7 @@ def test_v2_map_lines_carry_looks_and_pixel_rule() -> None:
 
 def test_goto_right_before_return_home_is_merged() -> None:
     interp, _ = make([answer([("goto", "home"), ("return", "home")], phase="return")])
+    interp.mark_completed_steps(FULL[:2])
     plan = run(interp)
     rec = interp.last_call
     assert rec is not None and rec.merged_steps == ["goto home"] and len(rec.attempts) == 1
@@ -319,7 +321,7 @@ def test_target_not_named_in_mission_is_dropped() -> None:
     assert len(be.users) == 1 and rec is not None and rec.dropped_steps == ["observe depot"]
     assert [g.kind.value for g in plan.subgoals] == ["return"]
     assert plan.phase == "return" and rec.fixed_phase == "observe -> return"  # nothing skipped by the model
-    assert "depo görevde geçmiyor; adım çıkarıldı." in plan.uncertainties
+    assert plan.uncertainties == ('Görevdeki hedef haritada yok ("hangarı gözlemle"); adım çıkarıldı.',)
 
 
 def test_mission_verb_follows_turkish_verb_final_order() -> None:
@@ -394,5 +396,7 @@ def test_model_notes_about_dropped_steps_are_replaced_by_the_code_note() -> None
     plan = run_m(interp, "Hangarı gözlemle, benzin istasyonunun üzerinden geç ve köprünün yanından eve dön.")
     rec = interp.last_call
     assert rec is not None and len(rec.removed_notes) == 2
-    assert plan.uncertainties == ("Bulut köprüyü kısmen kapatıyor.", "depo görevde geçmiyor; adım çıkarıldı.",
-                                  "gas_station haritada yok; adım çıkarıldı.")
+    assert plan.uncertainties == (
+        "Bulut köprüyü kısmen kapatıyor.",
+        'Görevdeki hedef haritada yok ("hangarı gözlemle"); adım çıkarıldı.',
+        'Görevdeki hedef haritada yok ("benzin istasyonunun üzerinden geç"); adım çıkarıldı.')

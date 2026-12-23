@@ -8,6 +8,7 @@ from pathlib import Path
 from string import Template
 from typing import Iterable, Optional
 
+from uavlm.grounding.projection import rotation_body_to_ned
 from uavlm.interfaces import CameraFrame, MissionCommand, VehicleState, WorldMap, WorldObject
 
 PROMPT_DIR = Path(__file__).resolve().parents[3] / "configs" / "prompts"
@@ -87,7 +88,7 @@ def mentioned(obj, text: str) -> bool:  # noqa: ANN001
     return False
 
 
-_OBSERVE_VERBS = ("gözlemle", "gözlem yap", "incele", "gözetle", "kontrol et", "fotoğrafla")
+_OBSERVE_VERBS = ("gözlemle", "gözlem yap", "incele", "gözetle", "kontrol et", "fotoğrafla", "izle")
 _GOTO_VERBS = ("git", "geç", "uç", "ulaş", "dön", "var")
 
 
@@ -116,6 +117,68 @@ def mission_verb(obj, text: str) -> Optional[str]:  # noqa: ANN001
     return min(hits)[1] if hits else None
 
 
+# Strict reading of the mission, used where a wrong match would reject a good plan: a doubt means "no match".
+_TARGET_VERB = re.compile(r"\b(?:" + "|".join(_OBSERVE_VERBS + ("git", "geç", "uç", "ulaş"))
+                          + r")(?:y?[ıiuü]p|y?[ıiuü]n(?:[ıiuü]z)?|y?[ae]r[ae]k|y?[ae]l[ıi]m)?(?!\w)")  # only command endings:
+# geç, geçip, geçin, geçerek, geçelim; not geçme, geçemeyiz, gitmiyoruz, geçerse, geçici, uçuş
+_CONDITION = re.compile(r"\b(?:eğer|veya|ya da)\b|\b(?:var|yok)sa\b|\w[ae]?rs[ae]\w*\b")
+_CLAUSE_SPLIT = re.compile(r"[,;.!?]|\b(?:sonra|ardından|önce)\b")
+_BETWEEN_OK = {"ve", "ile", "de", "da", "üzerinden", "üstünden", "yakından", "tekrar", "dikkatlice"}
+_NOT_A_TARGET = re.compile(r"\b(?:ev|evi|eve|üs|üsse|onu|ona|onun|oraya|orayı|orada|buraya|burayı|geri|etrafı|çevreyi)\b"
+                           r"|(?<!üzerin)(?<!üstün)[dt][ae]n$")  # last: a manner, not a target ('alçaktan uç')
+
+
+def _commands(text: str) -> list[tuple[str, str]]:
+    """(words before the verb, words with the verb) for every plain goto/observe command. Negated verbs and
+    conditional clauses are left out; each verb only owns the words after the previous verb."""
+    out: list[tuple[str, str]] = []
+    for clause in _CLAUSE_SPLIT.split(normalize_tr(text)):
+        if _CONDITION.search(clause):
+            continue
+        start = 0
+        for m in _TARGET_VERB.finditer(clause):
+            lead = re.match(r"\s*(?:ve\b\s*)?", clause[start: m.start()])
+            begin = start + (lead.end() if lead else 0)
+            out.append((clause[begin: m.start()].strip(), clause[begin: m.end()].strip()))
+            start = m.end()
+    return out
+
+
+def _target_form(obj: WorldObject) -> str:
+    """Regex for the object's name as a direct target: 'depoyu', 'köprüye', 'köprünün üzerinden'."""
+    stems = []
+    for name in names_of(obj):
+        n = re.escape(normalize_tr(name))
+        soft = {"p": "b", "ç": "c", "t": "d", "k": "ğ"}.get(n[-1])
+        stems.append(f"(?:{n}|{n[:-1]}{soft})" if soft and len(n) > 3 else n)
+    return rf"\b(?:{'|'.join(stems)})(?:[yn]?[ıiuüae]|n?[ıiuü]n (?:üzerinden|üstünden))(?!\w)"
+
+
+def commanded_targets(world: WorldMap, text: str) -> list[WorldObject]:
+    """Objects the mission certainly sends the aircraft to. Only unambiguous wording counts: 'köprünün yanındaki
+    depoyu gözlemle' and 'köprüye gitmeden depoyu gözlemle' name the bridge but do not command it."""
+    found: list[WorldObject] = []
+    for head, _ in _commands(text):
+        for obj in world.objects:
+            for m in re.finditer(_target_form(obj), head):
+                rest = head[m.end():]
+                for other in world.objects:
+                    rest = re.sub(_target_form(other), " ", rest)
+                if set(rest.split()) <= _BETWEEN_OK and obj not in found:
+                    found.append(obj)
+    return found
+
+
+def unmapped_clauses(world: WorldMap, text: str) -> list[str]:
+    """Mission clauses that command a goto/observe but name no map object ('hangarı gözlemle')."""
+    out: list[str] = []
+    for head, phrase in _commands(text):
+        if head and phrase not in out and not _NOT_A_TARGET.search(head) \
+                and not any(mentioned(o, head) for o in world.objects):
+            out.append(phrase)
+    return out
+
+
 def map_lines(state: VehicleState, world: WorldMap, with_looks: bool = False, with_restrictions: bool = False,
               with_aliases: bool = False) -> str:
     lines = []
@@ -134,6 +197,36 @@ def map_lines(state: VehicleState, world: WorldMap, with_looks: bool = False, wi
 def footprint_width_m(camera: CameraFrame) -> float:
     altitude = -camera.position_ned[2]
     return 2.0 * altitude * math.tan(camera.intrinsics.hfov_rad / 2.0)
+
+
+def camera_tilt_rad(camera: CameraFrame) -> float:
+    """Angle between the optical axis and straight down."""
+    return math.acos(max(-1.0, min(1.0, float(rotation_body_to_ned(*camera.attitude_rpy)[2, 2]))))
+
+
+def camera_line(camera: Optional[CameraFrame], state: VehicleState) -> str:
+    """Where the camera points and what 'up' in the image means, both relative to the flight direction. The two are
+    computed separately: a banked, body-fixed camera looks sideways while image top is still ahead."""
+    if camera is None:
+        return "no image."
+    r = rotation_body_to_ned(*camera.attitude_rpy)
+
+    def rel(axis: int) -> str:
+        deg = math.degrees(math.atan2(float(r[1, axis]), float(r[0, axis])) - state.heading_rad)
+        text = describe_direction((deg + 180.0) % 360.0 - 180.0)
+        return {"straight ahead": "flight direction", "behind": "opposite to the flight direction"}.get(
+            text, f"{text} of the flight direction")
+
+    tilt = math.degrees(camera_tilt_rad(camera))
+    if tilt < 5.0:
+        return f"points straight down, image top = {rel(0)}."
+    return (f"tilted {tilt:.0f} deg from straight down, looking towards {rel(2)}; image top = {rel(0)}. "
+            "Objects near the image top are farther away and look smaller.")
+
+
+def view_width_m(camera: CameraFrame) -> float:
+    """Ground width at the image centre (equals footprint_width_m for a camera pointing straight down)."""
+    return footprint_width_m(camera) / max(0.1, math.cos(camera_tilt_rad(camera)))
 
 
 def build_prompt(
@@ -157,6 +250,8 @@ def build_prompt(
         width=width,
         height=height,
         footprint_m=f"{footprint_width_m(camera):.0f}" if camera else "unknown",
+        camera_line=camera_line(camera, state),  # used by scene_v7
+        view_width_m=f"{view_width_m(camera):.0f}" if camera else "unknown",
         map_lines=map_lines(state, world),
         map_lines_looks=map_lines(state, world, with_looks=True),  # used by scene_v2, v3
         map_lines_full=map_lines(state, world, with_looks=True, with_restrictions=True),  # used by scene_v4

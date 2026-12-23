@@ -19,11 +19,13 @@ from typing import Optional
 
 import numpy as np
 
+from uavlm.grounding.grounder import EvidenceClaimGrounder
 from uavlm.interfaces import MissionCommand, WorldMap, WorldObject
 from uavlm.language.backends import OllamaBackend
 from uavlm.language.interpreter import InterpreterConfig, VlmSceneInterpreter
 from uavlm.language.schema import UNKNOWN_OBJECT
 from uavlm.language.smoke import iou
+from uavlm.perception.coverage import GroundCoverageProjector
 from uavlm.perception.synthetic import DEFAULT_MISSION, Cloud, demo_world, make_state, render_view
 
 FULL_STEPS: list[tuple[str, str]] = [("observe", "depot"), ("goto", "bridge"), ("return", "home")]
@@ -306,6 +308,8 @@ def run_case(interp: VlmSceneInterpreter, case: BenchCase, world: WorldMap) -> C
         res.flag_ok = any(w in u.lower() for u in plan.uncertainties for w in case.flag)
     if case.truth:
         _score_wrong_map(res, case, plan, rec, view)
+    coverage = GroundCoverageProjector().project(view.camera, view.state, world)  # policy side: the (wrong) map, not the truth
+    grounded = EvidenceClaimGrounder().ground(plan, view.state, coverage, world, view.state.time)
     for c in plan.claims:
         if c.subject == UNKNOWN_OBJECT:
             continue  # judged by map_ok (A3) only
@@ -316,7 +320,8 @@ def run_case(interp: VlmSceneInterpreter, case: BenchCase, world: WorldMap) -> C
             correct = c.subject in view.gt_boxes and res.ious.get(c.subject, 0.0) >= 0.3
         else:
             correct = c.subject not in clear
-        res.claims.append({"subject": c.subject, "relation": c.relation, "confidence": c.confidence, "correct": correct})
+        res.claims.append({"subject": c.subject, "relation": c.relation, "confidence": c.confidence, "correct": correct,
+                           "status": str(getattr(grounded.status_of(c.claim_id), "value", None))})
     return res
 
 

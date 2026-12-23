@@ -96,10 +96,12 @@ class Fake:
 
 
 def run(claims: list[dict], subgoals: list[tuple[str, str]], n: float, e: float, hdg: float = 0.0,
-        notes: Optional[list[str]] = None, with_camera: bool = True, phase: str = "transit"):  # noqa: ANN202
+        notes: Optional[list[str]] = None, with_camera: bool = True, phase: str = "transit",
+        completed: tuple[tuple[str, str], ...] = ()):  # noqa: ANN202
     text = json.dumps({"phase": phase, "subgoals": [{"kind": k, "target": t} for k, t in subgoals],
                        "claims": claims, "uncertainties": notes or []})
     interp = VlmSceneInterpreter(Fake(text))
+    interp.mark_completed_steps(completed)
     state = make_state(n, e, hdg)
     camera = CameraFrame("cam-t", 0.0, None, state.position_ned, state.attitude_rpy, K) if with_camera else None
     mission = MissionCommand("m", "Kırmızı çatılı depoyu gözlemle, sonra köprünün üzerinden geçip iniş bölgesine dön.", 0.0)
@@ -165,7 +167,7 @@ def test_unknown_object_kept_on_path_and_dropped_off_path() -> None:
 
 def test_unknown_object_dropped_without_subgoals_and_kept_without_camera() -> None:
     on = {"object": "unknown_object", "relation": "visible", "bbox": [450, 300, 550, 400], "confidence": 0.8}
-    plan, rec = run([on], [], 100.0, 0.0, phase="done")
+    plan, rec = run([on], [], 100.0, 0.0, phase="done", completed=tuple(FULL))
     assert rec is not None and plan.claims == () and len(rec.dropped_claims) == 1
     plan, rec = run([on], FULL, 100.0, 0.0, with_camera=False)
     assert rec is not None and len(plan.claims) == 1 and rec.dropped_claims == []
