@@ -24,11 +24,13 @@ Doğal dil görevli sabit kanatlı İHA için görsel-dil destekli otonom uçuş
 | Aşama | Ne çalışıyor |
 |---|---|
 | 0–1 | 6DOF simülatör (Aerosonde sınıfı, rüzgâr/hamle, gecikmeli sensörler, gimbal kamera), EKF, baseline B0. Uçak elle verilen noktalardan sınır ihlali olmadan geçiyor |
-| 2–3 | Bozucular (rüzgâr, gecikme, kütle/sürükleme, bulut), komut kapısı (geç/başarısız çözümde loiter), ana döngü + görev takibi; doğal dil görevle uçtan uca uçuş (VLM yerine sözleşmeye uyan sahte yorumlayıcı) |
+| 2–3 | Bozucular (rüzgâr, gecikme, kütle/sürükleme, bulut), komut kapısı (geç/başarısız çözümde loiter), ana döngü + görev takibi; doğal dil görevle uçtan uca uçuş (sahte yorumlayıcıyla `B0+fake-perception`, gerçek VLM ile `VLM-P*`) |
+| VLM ve doğrulama | Dondurulmuş VLM (Gemma 4 12B, Ollama) + kod kuralları → alt hedefler ve iddialar; kamera kapsamı (M02), 5 durumlu iddia doğrulama (M06), çağrı profilleri P0/P1/P3 (M16), karar izi ve karşı-olgusal analiz (M17–M18). Yöntemler: `VLM-P0`, `VLM-P1`, `VLM-P3`, `VLM-P1-no-grounding`. Ayrıntı: `src/uavlm/language/DURUM.md` |
+| Planlama / NMPC | Henüz yok (Recep); rotayı baseline B0 çiziyor, yasak bölgeden kaçınmıyor |
 | 4–5 (altyapı) | Adım adım sürülebilen döngü (RL ortamı için), yöntem × koşul × seed deney koşucusu, 6 metrik + CVaR, tablolar ve grafikler |
 
-Gerçek planlayıcı/NMPC (Recep) ve VLM/doğrulama (Berra) modülleri `uavlm.eval.methods.register_method` ile
-bağlanınca aynı döngü ve deney koşucusu onları kullanır; ayrıntı `scripts/README.md`'de.
+Modüller `uavlm.eval.methods.register_method` ile bağlanır (VLM yöntemleri bağlı; Recep'in planlayıcısı/NMPC'si
+bağlanınca aynı döngü ve deney koşucusu onları da kullanır); ayrıntı `scripts/README.md`'de.
 
 ## Simülasyon ve deneyler
 ```bash
@@ -52,6 +54,7 @@ git checkout feature/<kendi-branch'in>
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements/<planning|vlm|sim|all>.txt   # rolüne göre
 ```
+
 ### Kendi bilgisayarında çalıştırma (macOS / Windows, sunucu gerekmez)
 1. Python 3.10+ ve [Ollama](https://ollama.com/download) kur, sonra modeli indir: `ollama pull gemma4:12b`
    (12B için ~10 GB boş bellek gerekir; daha az bellekte `gemma4:e4b`).
