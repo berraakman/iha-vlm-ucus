@@ -17,7 +17,32 @@ Doğal dil görevli sabit kanatlı İHA için görsel-dil destekli otonom uçuş
 - `docs/UI.md`: görev ekranı; hangi panel hangi mesajı gösteriyor
 - `src/uavlm/interfaces/`: arayüz kodu (mesajlar + modül imzaları)
 - `ui/`: görev ekranı (React + TypeScript + Vite). `cd ui && npm install && npm run dev`, sahte veriyle çalışır
+- `scripts/README.md`: simülasyon, deney ve görüntüleyici komutları; kendi modülünü döngüye bağlama
 - Ana plan: `IHA_VLM_Proje_Plani.pdf` (repoda yok, grup içinde paylaşılıyor)
+
+## Durum
+| Aşama | Ne çalışıyor |
+|---|---|
+| 0–1 | 6DOF simülatör (Aerosonde sınıfı, rüzgâr/hamle, gecikmeli sensörler, gimbal kamera), EKF, baseline B0. Uçak elle verilen noktalardan sınır ihlali olmadan geçiyor |
+| 2–3 | Bozucular (rüzgâr, gecikme, kütle/sürükleme, bulut), komut kapısı (geç/başarısız çözümde loiter), ana döngü + görev takibi; doğal dil görevle uçtan uca uçuş (VLM yerine sözleşmeye uyan sahte yorumlayıcı) |
+| 4–5 (altyapı) | Adım adım sürülebilen döngü (RL ortamı için), yöntem × koşul × seed deney koşucusu, 6 metrik + CVaR, tablolar ve grafikler |
+
+Gerçek planlayıcı/NMPC (Recep) ve VLM/doğrulama (Berra) modülleri `uavlm.eval.methods.register_method` ile
+bağlanınca aynı döngü ve deney koşucusu onları kullanır; ayrıntı `scripts/README.md`'de.
+
+## Simülasyon ve deneyler
+```bash
+pip install -r requirements/sim.txt
+python scripts/run_mission.py --wind 8 --gust 1 --delay 0.1                # tek görev -> runs/<id>/
+python scripts/run_experiments.py configs/scenarios/matrices/smoke.yaml    # haftalık entegrasyon (~10 s)
+python scripts/run_experiments.py configs/scenarios/matrices/full.yaml     # tam deney matrisi
+python scripts/view.py                                                     # görüntüleyici: http://127.0.0.1:8765
+pytest tests/sim_estimation_eval -q
+```
+Görüntüleyici sadece bu bilgisayarda çalışır (127.0.0.1): uçuşları tekrar oynatır (harita, kamera, görev adımları,
+iddialar, göstergeler, olay kaydı), deney tablolarını/grafiklerini gösterir ve arayüzden yeni uçuş başlatır.
+Her uçuşun karar izi `runs/<id>/trace.jsonl`'dadır (`docs/UI.md`'deki format); görev ekranı da bunu oynatacak.
+`runs/` commit edilmez.
 
 ## Başlarken
 ```bash
