@@ -1,70 +1,71 @@
-"""VLM backends. The interpreter only depends on the VlmBackend protocol, so Ollama (local),
-transformers or vLLM (server) can be swapped without touching prompt or parsing code."""
-from __future__ import annotations
-
 import io
 import time
 from dataclasses import dataclass
-from typing import Optional, Protocol
+from typing import Final, Protocol
 
 import numpy as np
+import ollama
+from numpy.typing import NDArray
 from PIL import Image
 
+_RGB_NDIM: Final[int] = 3
+_RGB_CHANNELS: Final[int] = 3
 
-@dataclass(frozen=True)
+
+@dataclass(frozen=True, slots=True)
 class VlmReply:
     text: str
     model: str
     latency_s: float
-    prompt_tokens: Optional[int] = None
-    completion_tokens: Optional[int] = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
 
 
 class VlmBackend(Protocol):
     model: str
 
-    def generate(self, system: str, user: str, image: Optional[np.ndarray]) -> VlmReply: ...
+    def generate(self, system: str, user: str, image: NDArray[np.uint8] | None) -> VlmReply: ...
 
 
-def image_to_png(image: np.ndarray) -> bytes:
-    if image.ndim != 3 or image.shape[2] != 3 or image.dtype != np.uint8:
-        raise ValueError(f"expected HxWx3 uint8 image, got shape={image.shape} dtype={image.dtype}")
+def image_to_png(image: NDArray[np.uint8]) -> bytes:
+    if image.ndim != _RGB_NDIM or image.shape[2] != _RGB_CHANNELS or image.dtype != np.uint8:
+        msg = f"expected HxWx3 uint8 image, got shape={image.shape} dtype={image.dtype}"
+        raise ValueError(msg)
     buf = io.BytesIO()
     Image.fromarray(image).save(buf, format="PNG")
     return buf.getvalue()
 
 
 class BackendError(RuntimeError):
-    """The backend could not produce an answer (not a bad answer: no answer at all)."""
-
     def __init__(self, message: str, latency_s: float) -> None:
         super().__init__(message)
         self.latency_s = latency_s
 
 
 class OllamaBackend:
-    """Local backend through the Ollama server (default http://localhost:11434)."""
-
     def __init__(
         self,
         model: str,
-        host: Optional[str] = None,
+        host: str | None = None,
         temperature: float = 0.0,
-        num_ctx: Optional[int] = None,  # sent only when set: a different value makes a shared server reload the model
+        num_ctx: int | None = None,
+        *,
         think: bool = False,
         timeout_s: float = 120.0,
-        max_tokens: int = 1024,  # normal answers are 200-400 tokens; stops runaway generation
+        max_tokens: int = 1024,
     ) -> None:
-        import ollama  # local import: only needed when this backend is used
-
         self.model = model
         self._client = ollama.Client(host=host, timeout=timeout_s)
-        self._options: dict[str, float] = {"temperature": temperature, "num_predict": max_tokens}
+        self._options: dict[str, float] = {
+            "temperature": temperature,
+            "num_predict": max_tokens,
+        }
+        # Only set num_ctx when requested; changing it forces a shared server to reload the model.
         if num_ctx is not None:
             self._options["num_ctx"] = num_ctx
         self._think = think
 
-    def generate(self, system: str, user: str, image: Optional[np.ndarray]) -> VlmReply:
+    def generate(self, system: str, user: str, image: NDArray[np.uint8] | None) -> VlmReply:
         user_msg: dict[str, object] = {"role": "user", "content": user}
         if image is not None:
             user_msg["images"] = [image_to_png(image)]
@@ -76,13 +77,15 @@ class OllamaBackend:
                 options=self._options,
                 think=self._think,
             )
-        except Exception as exc:  # timeout, connection refused, model not found, ...
-            raise BackendError(f"{type(exc).__name__}: {exc}", time.perf_counter() - t0) from exc
+        except Exception as exc:
+            msg = f"{type(exc).__name__}: {exc}"
+            raise BackendError(msg, time.perf_counter() - t0) from exc
         latency = time.perf_counter() - t0
+        content = resp.message.content
         return VlmReply(
-            text=resp.message.content or "",
+            text=content if content is not None else "",
             model=self.model,
             latency_s=latency,
-            prompt_tokens=getattr(resp, "prompt_eval_count", None),
-            completion_tokens=getattr(resp, "eval_count", None),
+            prompt_tokens=resp.prompt_eval_count,
+            completion_tokens=resp.eval_count,
         )

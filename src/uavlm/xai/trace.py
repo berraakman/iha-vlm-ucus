@@ -1,41 +1,49 @@
-"""Decision trace (M17): follow ``parent_ids`` in ``runs/<id>/trace.jsonl`` from a command back to the camera frame."""
-from __future__ import annotations
-
 import json
 from collections import deque
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Final, Self
 
-ORDER = ("AuthorizedCommand", "ControlSequence", "Reference", "Selection", "EvaluationSet", "CandidateSet",
-         "GroundingResult", "CoverageEvidence", "SemanticPlan", "VehicleState", "SensorFrame")
+ORDER: Final[tuple[str, ...]] = (
+    "AuthorizedCommand",
+    "ControlSequence",
+    "Reference",
+    "Selection",
+    "EvaluationSet",
+    "CandidateSet",
+    "GroundingResult",
+    "CoverageEvidence",
+    "SemanticPlan",
+    "VehicleState",
+    "SensorFrame",
+)
 
 
-@dataclass
+@dataclass(slots=True)
 class DecisionTrace:
-    nodes: dict[str, tuple[str, dict[str, Any]]] = field(default_factory=dict)  # msg_id -> (type, message)
-    frames: dict[str, str] = field(default_factory=dict)  # camera frame id -> msg_id of the SensorFrame that carried it
+    nodes: dict[str, tuple[str, dict[str, Any]]] = field(default_factory=dict)
+    frames: dict[str, str] = field(default_factory=dict)
 
     @classmethod
-    def load(cls, path: str | Path) -> "DecisionTrace":
+    def load(cls, path: str | Path) -> Self:
         with Path(path).open(encoding="utf-8") as fh:
             return cls.from_records(json.loads(line) for line in fh if line.strip())
 
     @classmethod
-    def from_records(cls, records: Iterable[dict[str, Any]]) -> "DecisionTrace":
-        t = cls()
-        for r in records:
-            msg = r["msg"]
+    def from_records(cls, records: Iterable[dict[str, Any]]) -> Self:
+        trace = cls()
+        for record in records:
+            msg = record["msg"]
             msg_id = (msg.get("header") or {}).get("msg_id")
             if msg_id is None:
-                continue  # Scenario, PlatformLimits, SubGoal
-            t.nodes.setdefault(msg_id, (r["type"], msg))  # a plan repeated by the call profile counts once
-            if r["type"] == "SensorFrame" and msg.get("camera"):
-                t.frames[msg["camera"]["frame_id"]] = msg_id
-        return t
+                continue
+            trace.nodes.setdefault(msg_id, (record["type"], msg))
+            if record["type"] == "SensorFrame" and msg.get("camera"):
+                trace.frames[msg["camera"]["frame_id"]] = msg_id
+        return trace
 
     def parents(self, msg_id: str) -> list[str]:
-        """Known parents; a camera frame id stands for the SensorFrame that carried it."""
         ids = self.nodes[msg_id][1]["header"].get("parent_ids", []) if msg_id in self.nodes else []
         out = [self.frames.get(p, p) for p in ids]
         return [p for p in dict.fromkeys(out) if p in self.nodes]
@@ -45,38 +53,46 @@ class DecisionTrace:
         return [p for p in ids if self.frames.get(p, p) not in self.nodes]
 
     def chain(self, msg_id: str) -> dict[str, list[str]]:
-        """Nearest ancestors by message type (the message itself included), breadth first."""
         found: dict[str, list[str]] = {}
-        seen, queue = {msg_id}, deque([msg_id])
+        seen = {msg_id}
+        queue = deque([msg_id])
         while queue:
             cur = queue.popleft()
             if cur not in self.nodes:
                 continue
             found.setdefault(self.nodes[cur][0], []).append(cur)
-            for p in self.parents(cur):
-                if p not in seen:
-                    seen.add(p)
-                    queue.append(p)
+            for parent in self.parents(cur):
+                if parent not in seen:
+                    seen.add(parent)
+                    queue.append(parent)
         return found
 
-    def nearest(self, msg_id: str, type_name: str) -> Optional[dict[str, Any]]:
+    def nearest(self, msg_id: str, type_name: str) -> dict[str, Any] | None:
         ids = self.chain(msg_id).get(type_name)
-        return self.nodes[ids[0]][1] if ids else None
+        if ids is None or not ids:
+            return None
+        return self.nodes[ids[0]][1]
 
     def explain(self, command_id: str) -> list[str]:
-        """Why was this command sent? One short Turkish line per link that exists."""
         kind, cmd = self.nodes[command_id]
         if kind != "AuthorizedCommand":
-            raise ValueError(f"{command_id} is a {kind}, not an AuthorizedCommand")
+            msg = f"{command_id} is a {kind}, not an AuthorizedCommand"
+            raise ValueError(msg)
         lines = [f"Komut: {cmd['mode']} ({cmd['reason']})"]
         if (sel := self.nearest(command_id, "Selection")) is not None:
             lines.append(f"Rota: {sel['selected_traj_id']} ({sel['policy']}: {sel['reason']})")
         if (ev := self.nearest(command_id, "EvaluationSet")) is not None:
-            out = [f"{e['traj_id']}: {e['first_violation']}" for e in ev["evaluations"] if not e["feasible"]]
-            if out:
-                lines.append("Elenen rotalar: " + "; ".join(out))
+            rejected = [
+                f"{e['traj_id']}: {e['first_violation']}"
+                for e in ev["evaluations"]
+                if not e["feasible"]
+            ]
+            if rejected:
+                lines.append("Elenen rotalar: " + "; ".join(rejected))
         if (gr := self.nearest(command_id, "GroundingResult")) is not None:
-            lines += [f"İddia {c['claim_id']}: {c['status']} ({c['reason']})" for c in gr["claims"]]
+            lines.extend(
+                f"İddia {c['claim_id']}: {c['status']} ({c['reason']})" for c in gr["claims"]
+            )
         if (plan := self.nearest(command_id, "SemanticPlan")) is not None:
             steps = " -> ".join(g["kind"] for g in plan["subgoals"]) or "adım yok"
             lines.append(f"Plan {plan['header']['msg_id']}: {steps} ({plan['model_name']})")

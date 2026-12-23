@@ -1,31 +1,21 @@
-"""Output schema the VLM must follow (prompt: configs/prompts/scene_v1.md).
-
-Design decisions (Berra, 2026-12-21):
-- phase vocabulary: transit / search / observe / return / done
-- subgoal kinds the VLM may use: goto / observe / return
-- claim relations: visible (bbox required) / not_visible / occluded
-- the VLM writes only the REMAINING subgoals; goal ids are assigned by us, not by the model
-- confidence is a 0-1 number (uncalibrated; ClaimGrounder calibrates it)
-- reasons and uncertainties are short Turkish sentences (shown in the UI / XAI)
-"""
-from __future__ import annotations
-
 import json
 import math
 import re
-from typing import Literal, Optional
+from typing import Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-Phase = Literal["transit", "search", "observe", "return", "done"]
-GoalKind = Literal["goto", "observe", "survey", "return"]
-Relation = Literal["visible", "not_visible", "occluded"]
+type Phase = Literal["transit", "search", "observe", "return", "done"]
+type GoalKind = Literal["goto", "observe", "survey", "return"]
+type Relation = Literal["visible", "not_visible", "occluded"]
 
-UNKNOWN_OBJECT = "unknown_object"
+UNKNOWN_OBJECT: Final[str] = "unknown_object"
+_BBOX_LEN: Final[int] = 4
+_FENCE: Final[re.Pattern[str]] = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
 
 
 class VlmOutputError(ValueError):
-    """Raised when the model's answer is not valid; the message is fed back to the model on retry."""
+    pass
 
 
 class VlmSubGoal(BaseModel):
@@ -41,22 +31,26 @@ class VlmClaim(BaseModel):
 
     object: str = Field(min_length=1)
     relation: Relation
-    bbox: Optional[list[float]] = None
+    bbox: list[float] | None = None
     confidence: float = Field(ge=0.0, le=1.0)
     reason: str = ""
 
     @model_validator(mode="after")
-    def _check_bbox(self) -> "VlmClaim":
+    def _check_bbox(self) -> Self:
         if self.relation == "visible" and self.bbox is None:
-            raise ValueError(f"claim about '{self.object}' is 'visible' but has no bbox")
+            msg = f"claim about '{self.object}' is 'visible' but has no bbox"
+            raise ValueError(msg)
         if self.bbox is not None:
-            if len(self.bbox) != 4:
-                raise ValueError(f"bbox of '{self.object}' must have 4 numbers [x1, y1, x2, y2]")
+            if len(self.bbox) != _BBOX_LEN:
+                msg = f"bbox of '{self.object}' must have 4 numbers [x1, y1, x2, y2]"
+                raise ValueError(msg)
             x1, y1, x2, y2 = self.bbox
             if not all(math.isfinite(v) for v in (x1, y1, x2, y2)):
-                raise ValueError(f"bbox of '{self.object}' must contain finite numbers")
+                msg = f"bbox of '{self.object}' must contain finite numbers"
+                raise ValueError(msg)
             if not (x2 > x1 and y2 > y1):
-                raise ValueError(f"bbox of '{self.object}' must satisfy x2 > x1 and y2 > y1")
+                msg = f"bbox of '{self.object}' must satisfy x2 > x1 and y2 > y1"
+                raise ValueError(msg)
         return self
 
 
@@ -69,26 +63,20 @@ class VlmOutput(BaseModel):
     uncertainties: list[str] = Field(default_factory=list)
 
 
-_FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
-
-
 def extract_json_object(text: str) -> str:
-    """Return the first top-level {...} block (models sometimes add fences or prose)."""
     cleaned = _FENCE.sub("", text.strip())
     start = cleaned.find("{")
     if start < 0:
-        raise VlmOutputError("answer contains no JSON object")
+        msg = "answer contains no JSON object"
+        raise VlmOutputError(msg)
     depth = 0
     in_str = False
     escape = False
     for i in range(start, len(cleaned)):
         ch = cleaned[i]
         if in_str:
-            if escape:
-                escape = False
-            elif ch == "\\":
-                escape = True
-            elif ch == '"':
+            escape = not escape and ch == "\\"
+            if not escape and ch == '"':
                 in_str = False
         elif ch == '"':
             in_str = True
@@ -98,7 +86,8 @@ def extract_json_object(text: str) -> str:
             depth -= 1
             if depth == 0:
                 return cleaned[start : i + 1]
-    raise VlmOutputError("JSON object is not closed")
+    msg = "JSON object is not closed"
+    raise VlmOutputError(msg)
 
 
 def parse_vlm_output(text: str) -> VlmOutput:
@@ -106,9 +95,13 @@ def parse_vlm_output(text: str) -> VlmOutput:
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise VlmOutputError(f"invalid JSON: {exc.msg} at position {exc.pos}") from exc
+        msg = f"invalid JSON: {exc.msg} at position {exc.pos}"
+        raise VlmOutputError(msg) from exc
     try:
         return VlmOutput.model_validate(data)
     except ValidationError as exc:
-        problems = "; ".join(f"{'.'.join(str(p) for p in e['loc']) or 'root'}: {e['msg']}" for e in exc.errors())
-        raise VlmOutputError(f"schema violation: {problems}") from exc
+        problems = "; ".join(
+            f"{'.'.join(str(p) for p in e['loc']) or 'root'}: {e['msg']}" for e in exc.errors()
+        )
+        msg = f"schema violation: {problems}"
+        raise VlmOutputError(msg) from exc
