@@ -61,6 +61,8 @@ def _vec3(v: Any) -> tuple[float, float, float]:
 def load_platform(path: str | Path = DEFAULT_PLATFORM) -> PlatformLimits:
     raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     env = raw["envelope"]
+    energy = raw["energy"]
+    sim = raw.get("sim", {})
     return PlatformLimits(
         name=str(raw["name"]),
         v_min_mps=float(env["v_min_mps"]),
@@ -70,8 +72,14 @@ def load_platform(path: str | Path = DEFAULT_PLATFORM) -> PlatformLimits:
         climb_angle_max_rad=_deg_or_rad(env, "climb_angle_max"),
         descent_angle_max_rad=_deg_or_rad(env, "descent_angle_max"),
         mass_kg=float(raw["mass_kg"]),
-        battery_wh=float(raw["energy"]["battery_wh"]),
-        cruise_power_w=float(raw["energy"]["cruise_power_w"]),
+        battery_wh=float(energy["battery_wh"]),
+        cruise_power_w=float(energy["cruise_power_w"]),
+        min_safe_altitude_m=float(env.get("min_safe_altitude_m", 30.0)),
+        nominal_trim_throttle=float(sim.get("nominal_trim_throttle", 0.22)),
+        nominal_trim_pitch_rad=math.radians(float(sim.get("nominal_trim_pitch_deg", 3.0))),
+        motor_max_power_w=float(energy.get("motor_max_power_w", 1200.0)),
+        prop_efficiency=float(energy.get("prop_efficiency", 0.6)),
+        avionics_power_w=float(energy.get("avionics_power_w", 15.0)),
     )
 
 

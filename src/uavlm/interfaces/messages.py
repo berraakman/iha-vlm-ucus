@@ -45,6 +45,12 @@ class PlatformLimits:
     mass_kg: float
     battery_wh: float
     cruise_power_w: float
+    min_safe_altitude_m: float = 30.0
+    nominal_trim_throttle: float = 0.22
+    nominal_trim_pitch_rad: float = 0.05235987755982989  # 3 deg
+    motor_max_power_w: float = 1200.0
+    prop_efficiency: float = 0.6
+    avionics_power_w: float = 15.0
 
     def min_turn_radius_m(self, airspeed_mps: float) -> float:
         """R_min = V^2 / (g * tan(bank_max))."""
@@ -68,6 +74,10 @@ class WorldObject:
     tags: tuple[str, ...] = ()
 
 
+def _fold_key(s: str) -> str:
+    return s.replace("İ", "i").replace("I", "ı").lower()
+
+
 @dataclass(frozen=True)
 class WorldMap:
     """Prior map; an allowed policy input."""
@@ -76,8 +86,20 @@ class WorldMap:
     objects: tuple[WorldObject, ...]
 
     def find(self, name_or_id: str) -> Optional[WorldObject]:
-        key = name_or_id.lower()
-        return next((o for o in self.objects if key in (o.object_id.lower(), o.name.lower())), None)
+        key = _fold_key(name_or_id)
+        key_ascii = name_or_id.lower()
+        return next(
+            (
+                o
+                for o in self.objects
+                if key in (_fold_key(o.object_id), _fold_key(o.name))
+                or key_ascii in (o.object_id.lower(), o.name.lower())
+            ),
+            None,
+        )
+
+    def no_fly_objects(self) -> tuple[WorldObject, ...]:
+        return tuple(o for o in self.objects if "no_fly" in o.tags)
 
 
 @dataclass(frozen=True)
@@ -250,6 +272,11 @@ class GroundedClaim:
     evidence_age_s: float
     visible_fraction: float
     reason: str
+    subject: str = ""
+    relation: str = ""
+    region_center_ne: Optional[Vec2] = None
+    region_radius_m: float = 0.0
+    horizon_s: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -349,6 +376,10 @@ class ControlSequence:
     valid_until: float
 
     def command_at(self, t: float) -> ControlCommand:
+        if not self.commands:
+            raise ValueError("ControlSequence has no commands")
+        if not math.isfinite(self.dt) or self.dt <= 0.0:
+            raise ValueError(f"ControlSequence.dt must be finite and > 0, got {self.dt}")
         idx = int(max(0.0, t - self.start_time) / self.dt)
         return self.commands[min(idx, len(self.commands) - 1)]
 

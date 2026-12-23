@@ -12,6 +12,7 @@ is not given with the B0 / fake stand-in.
 from __future__ import annotations
 
 import inspect
+import warnings
 from typing import Any, Callable, Optional
 
 from uavlm.estimation import WindEKF
@@ -32,6 +33,7 @@ from uavlm.sim.simulator import FixedWingSimulator
 
 MethodFactory = Callable[..., ModuleSet]  # (platform, cfg[, condition=dict]) -> ModuleSet
 _REGISTRY: dict[str, MethodFactory] = {}
+_IMPORT_ERRORS: dict[str, str] = {}
 
 
 def register_method(name: str, factory: MethodFactory) -> None:
@@ -47,10 +49,16 @@ def build_method(name: str, platform: PlatformLimits, cfg: SimConfig,
     """Build a method. ``condition`` holds matrix factors the runner does not apply itself
     (e.g. a wrong-claim injection); only factories with a ``condition`` parameter accept them."""
     if name not in _REGISTRY:
-        raise KeyError(f"unknown method '{name}'. Registered: {available_methods()}")
+        detail = ""
+        if _IMPORT_ERRORS:
+            errs = "; ".join(f"{m}: {e}" for m, e in sorted(_IMPORT_ERRORS.items()))
+            detail = f" (team module import failures: {errs})"
+        raise KeyError(f"unknown method '{name}'. Registered: {available_methods()}{detail}")
     factory = _REGISTRY[name]
     if condition:
-        if "condition" not in inspect.signature(factory).parameters:
+        params = inspect.signature(factory).parameters
+        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        if "condition" not in params and not has_var_kw:
             raise ValueError(f"method '{name}' cannot apply condition factors {sorted(condition)}; "
                              "give its factory a `condition` parameter")
         return factory(platform, cfg, condition=condition)  # type: ignore[call-arg]
@@ -100,9 +108,14 @@ def try_register_team_methods() -> list[str]:
     for mod in ("uavlm.planning.methods", "uavlm.language.methods", "uavlm.grounding.methods"):
         try:
             __import__(mod)
+            _IMPORT_ERRORS.pop(mod, None)
             loaded.append(mod)
-        except ModuleNotFoundError:
-            continue
+        except ModuleNotFoundError as exc:
+            missing = exc.name or ""
+            if missing == mod or mod.startswith(f"{missing}."):
+                continue
+            _IMPORT_ERRORS[mod] = str(exc)
+            warnings.warn(f"Skipping {mod} due to missing dependency: {exc}", RuntimeWarning, stacklevel=2)
     return loaded
 
 

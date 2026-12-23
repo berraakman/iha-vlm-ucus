@@ -54,7 +54,13 @@ class StateEstimator(Protocol):
 class CommandGate(Protocol):
     """M22 + M15: deadline check and single writer; fallback = loiter."""
 
-    def authorize(self, sequence: Optional[ControlSequence], state: VehicleState, now: float) -> AuthorizedCommand: ...
+    def authorize(
+        self,
+        sequence: Optional[ControlSequence],
+        state: VehicleState,
+        now: float,
+        world: Optional[WorldMap] = None,
+    ) -> AuthorizedCommand: ...
 
 
 # --------------------------------------------------------------------- Berra Akman
@@ -97,7 +103,13 @@ class ClaimGrounder(Protocol):
 class CandidateGenerator(Protocol):
     """M09 (+M07/M08): 3D Dubins, kinodynamic search, optimisation."""
 
-    def generate(self, state: VehicleState, goal: SubGoal, platform: PlatformLimits) -> CandidateSet: ...
+    def generate(
+        self,
+        state: VehicleState,
+        goal: SubGoal,
+        platform: PlatformLimits,
+        world: Optional[WorldMap] = None,
+    ) -> CandidateSet: ...
 
 
 @runtime_checkable
@@ -111,6 +123,7 @@ class CandidateEvaluator(Protocol):
         goal: SubGoal,
         grounding: GroundingResult,
         platform: PlatformLimits,
+        world: Optional[WorldMap] = None,
     ) -> EvaluationSet: ...
 
 
@@ -119,7 +132,14 @@ class Selector(Protocol):
     """M11: rule-based -> learned risk evaluator + CVaR-PPO."""
 
     def select(
-        self, candidates: CandidateSet, evaluations: EvaluationSet, grounding: GroundingResult, state: VehicleState
+        self,
+        candidates: CandidateSet,
+        evaluations: EvaluationSet,
+        grounding: GroundingResult,
+        state: VehicleState,
+        goal: Optional[SubGoal] = None,
+        platform: Optional[PlatformLimits] = None,
+        world: Optional[WorldMap] = None,
     ) -> Selection: ...
 
 
@@ -128,7 +148,12 @@ class ReferenceSupervisor(Protocol):
     """M12 + M13: bounded refinement, then full-horizon feasibility re-check."""
 
     def refine_and_check(
-        self, selection: Selection, candidates: CandidateSet, state: VehicleState, platform: PlatformLimits
+        self,
+        selection: Selection,
+        candidates: CandidateSet,
+        state: VehicleState,
+        platform: PlatformLimits,
+        world: Optional[WorldMap] = None,
     ) -> Reference: ...
 
 

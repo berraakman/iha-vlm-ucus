@@ -7,10 +7,17 @@ name = "uavlm"
 version = "0.1.0"
 description = "Vision-language assisted autonomous flight for a fixed-wing UAV"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = [
+    "numpy>=1.26",
+    "pyyaml>=6.0",
+]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0,<9"]  # pytest 9.2 crashes on Python 3.10.0
+sim = ["scipy>=1.11", "matplotlib>=3.8", "pandas>=2.1", "opencv-python-headless>=4.9"]
+planning = ["scipy>=1.11", "casadi>=3.6", "torch>=2.4", "gymnasium>=1.0", "stable-baselines3>=2.4", "sb3-contrib>=2.4"]
+vlm = ["pydantic>=2.6", "pillow>=10.0", "ollama>=0.4"]
+server = ["fastapi>=0.115", "uvicorn[standard]>=0.30", "websockets>=13.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

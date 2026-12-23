@@ -14,6 +14,25 @@ export interface Header {
   parent_ids: string[];
 }
 
+export interface PlatformLimits {
+  name: string;
+  v_min_mps: number;
+  v_max_mps: number;
+  v_cruise_mps: number;
+  bank_max_rad: number;
+  climb_angle_max_rad: number;
+  descent_angle_max_rad: number;
+  mass_kg: number;
+  battery_wh: number;
+  cruise_power_w: number;
+  min_safe_altitude_m?: number;
+  nominal_trim_throttle?: number;
+  nominal_trim_pitch_rad?: number;
+  motor_max_power_w?: number;
+  prop_efficiency?: number;
+  avionics_power_w?: number;
+}
+
 export interface WorldObject {
   object_id: string;
   name: string;
@@ -32,6 +51,56 @@ export interface MissionCommand {
   mission_id: string;
   text: string;
   issued_at: number;
+}
+
+export interface Scenario {
+  scenario_id: string;
+  world: WorldMap;
+  mission: MissionCommand;
+  initial_position_ned: Vec3;
+  initial_heading_rad: number;
+  initial_airspeed_mps: number;
+  wind_ned: Vec3;
+  gust_std_mps: number;
+  sensor_delay_s: number;
+  mass_scale: number;
+  drag_scale: number;
+  duration_s: number;
+  seed: number;
+}
+
+export interface ImuSample {
+  accel_mps2: Vec3;
+  gyro_radps: Vec3;
+}
+
+export interface CameraIntrinsics {
+  fx: number;
+  fy: number;
+  cx: number;
+  cy: number;
+  width: number;
+  height: number;
+}
+
+export interface CameraFrame {
+  frame_id: string;
+  capture_time: number;
+  image: string | null;
+  position_ned: Vec3;
+  attitude_rpy: Vec3;
+  intrinsics: CameraIntrinsics;
+}
+
+export interface SensorFrame {
+  header: Header;
+  capture_time: number;
+  imu: ImuSample;
+  airspeed_mps: number;
+  gnss_position_ned: Vec3;
+  ahrs_attitude_rpy: Vec3;
+  camera: CameraFrame | null;
+  injected_delay_s: number;
 }
 
 export interface VehicleState {
@@ -99,6 +168,11 @@ export interface GroundedClaim {
   evidence_age_s: number;
   visible_fraction: number;
   reason: string;
+  subject?: string;
+  relation?: string;
+  region_center_ne?: Vec2 | null;
+  region_radius_m?: number;
+  horizon_s?: number;
 }
 
 export interface GroundingResult {
@@ -145,12 +219,32 @@ export interface Selection {
   reason: string;
 }
 
+export interface Reference {
+  header: Header;
+  ref_id: string;
+  trajectory: Trajectory | null;
+  accepted: boolean;
+  first_violation: string | null;
+  fallback_requested: boolean;
+}
+
 export type CommandMode = "nominal" | "fallback";
 
 export interface ControlCommand {
   roll_rad: number;
   pitch_rad: number;
   throttle: number;
+}
+
+export interface ControlSequence {
+  header: Header;
+  ref_id: string;
+  start_time: number;
+  dt: number;
+  commands: ControlCommand[];
+  solver_status: string;
+  solve_time_s: number;
+  valid_until: number;
 }
 
 export interface AuthorizedCommand {
