@@ -1,18 +1,12 @@
-"""Gymnasium RL environment wrapping MissionLoop for candidate selection (S4 / S5).
-
-Each environment step corresponds to ONE mid-rate decision boundary (default 1.0 s = 10 fast
-steps). The RL agent receives fixed-size candidate + grounding + state features and selects
-which candidate trajectory index ``0..K_max-1`` to fly.
-"""
-from __future__ import annotations
-
 import math
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from typing import Any, Callable, Optional, Sequence
+from typing import Final, override
 
 import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
+from numpy.typing import NDArray
 
 from uavlm.eval.methods import default_modules
 from uavlm.interfaces import (
@@ -31,10 +25,23 @@ from uavlm.planning.evaluator import FeasibilityRiskEvaluator
 from uavlm.planning.generator import CompositeCandidateGenerator
 from uavlm.planning.supervisor import BoundedReferenceSupervisor
 from uavlm.runtime.loop import LoopConfig, MissionLoop, ModuleSet
-from uavlm.sim.config import DEFAULT_PLATFORM, REPO_ROOT, SimConfig, load_platform, load_scenario, load_sim_config, wind_from
+from uavlm.sim.config import (
+    DEFAULT_PLATFORM,
+    REPO_ROOT,
+    SimConfig,
+    load_platform,
+    load_scenario,
+    load_sim_config,
+    wind_from,
+)
+
+_INFEASIBLE_SCORE: Final[float] = -1e6
+_DEFAULT_INFEASIBLE_RISK: Final[float] = 2.0
+_BANK_TOL_RAD: Final[float] = math.radians(1.0)
+_GAMMA_TOL_RAD: Final[float] = math.radians(0.5)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RewardConfig:
     progress_weight: float = 2.0
     goal_complete_bonus: float = 15.0
@@ -48,7 +55,7 @@ class RewardConfig:
     crash_penalty: float = 80.0
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DomainRandomization:
     enabled: bool = True
     wind_mps_range: tuple[float, float] = (0.0, 10.0)
@@ -58,21 +65,17 @@ class DomainRandomization:
     drag_scale_range: tuple[float, float] = (0.85, 1.25)
 
 
-class UavSelectionEnv(gym.Env[np.ndarray, int]):
-    """Fixed-wing candidate selection RL environment (Gymnasium API, S4 & S5)."""
-
-    metadata = {"render_modes": []}
-
+class UavSelectionEnv(gym.Env[NDArray[np.float32], int | np.integer]):
     def __init__(
         self,
-        scenarios: Optional[Sequence[Scenario]] = None,
-        platform: Optional[PlatformLimits] = None,
-        sim_config: Optional[SimConfig] = None,
-        module_factory: Optional[Callable[[PlatformLimits, SimConfig], ModuleSet]] = None,
-        loop_config: LoopConfig = LoopConfig(charge_compute_time=False, post_mission_s=0.0),
-        feature_config: FeatureConfig = FeatureConfig(),
-        reward_config: RewardConfig = RewardConfig(),
-        randomization: DomainRandomization = DomainRandomization(enabled=False),
+        scenarios: Sequence[Scenario] | None = None,
+        platform: PlatformLimits | None = None,
+        sim_config: SimConfig | None = None,
+        module_factory: Callable[[PlatformLimits, SimConfig], ModuleSet] | None = None,
+        loop_config: LoopConfig | None = None,
+        feature_config: FeatureConfig | None = None,
+        reward_config: RewardConfig | None = None,
+        randomization: DomainRandomization | None = None,
     ) -> None:
         super().__init__()
         self.platform = platform or load_platform(DEFAULT_PLATFORM)
@@ -82,14 +85,20 @@ class UavSelectionEnv(gym.Env[np.ndarray, int]):
             if scenarios is not None
             else [load_scenario(REPO_ROOT / "configs" / "scenarios" / "depo_gozlem.yaml")]
         )
-        self.fcfg = feature_config
-        self.rcfg = reward_config
-        self.rand = randomization
-        self.loop_cfg = loop_config
+        self.fcfg = feature_config if feature_config is not None else FeatureConfig()
+        self.rcfg = reward_config if reward_config is not None else RewardConfig()
+        self.rand = (
+            randomization if randomization is not None else DomainRandomization(enabled=False)
+        )
+        self.loop_cfg = (
+            loop_config
+            if loop_config is not None
+            else LoopConfig(charge_compute_time=False, post_mission_s=0.0)
+        )
 
         if module_factory is None:
+
             def _default_rl_modules(p: PlatformLimits, cfg: SimConfig) -> ModuleSet:
-                # Fast planning stack for RL training (Dubins3D + Hybrid A*, L1 inner tracker)
                 return default_modules(
                     p,
                     cfg,
@@ -97,6 +106,7 @@ class UavSelectionEnv(gym.Env[np.ndarray, int]):
                     evaluator=FeasibilityRiskEvaluator(),
                     supervisor=BoundedReferenceSupervisor(),
                 )
+
             module_factory = _default_rl_modules
 
         self._modules = module_factory(self.platform, self.sim_cfg)
@@ -110,8 +120,8 @@ class UavSelectionEnv(gym.Env[np.ndarray, int]):
         self._rng = np.random.default_rng(0)
         self._chosen_action: int = 0
         self._action_was_infeasible = False
-        self._last_obs = np.zeros(self.fcfg.obs_dim, dtype=np.float32)
-        self._last_mask = np.zeros(self.fcfg.max_candidates, dtype=bool)
+        self._last_obs: NDArray[np.float32] = np.zeros(self.fcfg.obs_dim, dtype=np.float32)
+        self._last_mask: NDArray[np.bool_] = np.zeros(self.fcfg.max_candidates, dtype=bool)
         self._last_eval_risk = 0.0
         self._sel_seq = 0
         self._prev_progress = 0.0
@@ -134,14 +144,15 @@ class UavSelectionEnv(gym.Env[np.ndarray, int]):
             stamp=state.time,
             parent_ids=(cands.header.msg_id, evals.header.msg_id, grounding.header.msg_id),
         )
-        obs, mask = extract_selection_features(cands, evals, grounding, state, goal, self.platform, self.fcfg)
+        obs, mask = extract_selection_features(
+            cands, evals, grounding, state, goal, self.platform, self.fcfg
+        )
         self._last_obs = obs
         self._last_mask = mask
 
-        act = int(self._chosen_action)
+        act = self._chosen_action
         ev_list = evals.evaluations
         self._action_was_infeasible = False
-        chosen = None
         if 0 <= act < len(ev_list) and ev_list[act].feasible:
             chosen = ev_list[act]
         else:
@@ -149,9 +160,14 @@ class UavSelectionEnv(gym.Env[np.ndarray, int]):
             feasible = [e for e in ev_list if e.feasible]
             chosen = feasible[0] if feasible else None
 
-        self._last_eval_risk = chosen.risk if chosen is not None else 2.0
+        self._last_eval_risk = chosen.risk if chosen is not None else _DEFAULT_INFEASIBLE_RISK
         scores = tuple(
-            (e.traj_id, 1.0 if (chosen is not None and e.traj_id == chosen.traj_id) else (0.0 if e.feasible else -1e6))
+            (
+                e.traj_id,
+                1.0
+                if (chosen is not None and e.traj_id == chosen.traj_id)
+                else (0.0 if e.feasible else _INFEASIBLE_SCORE),
+            )
             for e in ev_list
         )
         return Selection(
@@ -162,7 +178,7 @@ class UavSelectionEnv(gym.Env[np.ndarray, int]):
             reason=f"rl action={act}" if chosen else "no feasible candidate",
         )
 
-    def _sample_scenario(self, seed: Optional[int]) -> Scenario:
+    def sample_scenario(self, seed: int | None) -> Scenario:
         if seed is not None:
             self._rng = np.random.default_rng(seed)
         base = self.scenarios[int(self._rng.integers(0, len(self.scenarios)))]
@@ -181,48 +197,8 @@ class UavSelectionEnv(gym.Env[np.ndarray, int]):
             seed=ep_seed,
         )
 
-    def reset(
-        self,
-        *,
-        seed: Optional[int] = None,
-        options: Optional[dict[str, Any]] = None,
-    ) -> tuple[np.ndarray, dict[str, Any]]:
-        super().reset(seed=seed)
-        sc = self._sample_scenario(seed)
-        self._chosen_action = 0
-        self._action_was_infeasible = False
-        self._sel_seq = 0
-        self._prev_progress = 0.0
-        self._prev_energy = 0.0
-        self._prev_completed = 0
-        self._decision_steps = 0
-        self.loop.selector_override = self._select_hook
-        self.loop.start(sc, method="rl_env")
-
-        # Peek initial candidate set at t=0 so the agent gets a real observation before its first action
-        self._last_obs = np.zeros(self.fcfg.obs_dim, dtype=np.float32)
-        self._last_mask = np.zeros(self.fcfg.max_candidates, dtype=bool)
-        if self.loop.sc.world is not None:
-            # Run one fast tick? Better: advance 0 steps and generate initial preview once plan exists
-            done = self.loop.step()
-            if done:
-                self.loop.finish()
-        return self._last_obs.copy(), {"action_mask": self._last_mask.copy(), "cvar_cost": 0.0}
-
-    def step(self, action: int) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
-        self._chosen_action = int(action)
-        self._decision_steps += 1
-        fast_per_mid = max(1, int(round(self.loop_cfg.mid_period_s / self.loop_cfg.fast_dt_s)))
-        start_len = len(self.loop.rec.cols["t"])
-        done = self.loop.done
-        for _ in range(fast_per_mid):
-            if done:
-                break
-            done = self.loop.step()
-
-        # Compute step reward and tail-risk cost over the executed fast steps
+    def _count_step_violations(self, start_len: int, end_len: int) -> tuple[int, int, int]:
         cols = self.loop.rec.cols
-        end_len = len(cols["t"])
         nfz_hits = 0
         env_hits = 0
         fb_hits = 0
@@ -233,19 +209,67 @@ class UavSelectionEnv(gym.Env[np.ndarray, int]):
             va = cols["airspeed"][i]
             bank = abs(cols["rpy"][i][0])
             gam = cols["gamma"][i]
-            if any(math.hypot(pos[0] - o.position_ned[0], pos[1] - o.position_ned[1]) < o.radius_m for o in nfz):
+            if any(
+                math.hypot(pos[0] - o.position_ned[0], pos[1] - o.position_ned[1]) < o.radius_m
+                for o in nfz
+            ):
                 nfz_hits += 1
             if (
                 va < p.v_min_mps
                 or va > p.v_max_mps
-                or bank > p.bank_max_rad + math.radians(1.0)
-                or gam > p.climb_angle_max_rad + math.radians(0.5)
-                or gam < -p.descent_angle_max_rad - math.radians(0.5)
+                or bank > p.bank_max_rad + _BANK_TOL_RAD
+                or gam > p.climb_angle_max_rad + _GAMMA_TOL_RAD
+                or gam < -p.descent_angle_max_rad - _GAMMA_TOL_RAD
                 or -pos[2] < p.min_safe_altitude_m
             ):
                 env_hits += 1
             if cols["mode"][i] == "fallback" and cols["goal_id"][i] is not None:
                 fb_hits += 1
+        return nfz_hits, env_hits, fb_hits
+
+    @override
+    def reset(
+        self,
+        *,
+        seed: int | None = None,
+        options: dict[str, object] | None = None,
+    ) -> tuple[NDArray[np.float32], dict[str, object]]:
+        del options
+        super().reset(seed=seed)
+        sc = self.sample_scenario(seed)
+        self._chosen_action = 0
+        self._action_was_infeasible = False
+        self._sel_seq = 0
+        self._prev_progress = 0.0
+        self._prev_energy = 0.0
+        self._prev_completed = 0
+        self._decision_steps = 0
+        self.loop.selector_override = self._select_hook
+        self.loop.start(sc, method="rl_env")
+
+        self._last_obs = np.zeros(self.fcfg.obs_dim, dtype=np.float32)
+        self._last_mask = np.zeros(self.fcfg.max_candidates, dtype=bool)
+        if self.loop.step():
+            self.loop.finish()
+        return self._last_obs.copy(), {"action_mask": self._last_mask.copy(), "cvar_cost": 0.0}
+
+    @override
+    def step(
+        self,
+        action: int | np.integer,
+    ) -> tuple[NDArray[np.float32], float, bool, bool, dict[str, object]]:
+        self._chosen_action = int(action)
+        self._decision_steps += 1
+        fast_per_mid = max(1, round(self.loop_cfg.mid_period_s / self.loop_cfg.fast_dt_s))
+        start_len = len(self.loop.rec.cols["t"])
+        done = self.loop.done
+        for _ in range(fast_per_mid):
+            if done:
+                break
+            done = self.loop.step()
+
+        end_len = len(self.loop.rec.cols["t"])
+        nfz_hits, env_hits, fb_hits = self._count_step_violations(start_len, end_len)
 
         prog = self.loop.tracker.progress()
         d_prog = max(0.0, prog - self._prev_progress)
@@ -285,7 +309,7 @@ class UavSelectionEnv(gym.Env[np.ndarray, int]):
             else:
                 truncated = True
 
-        info = {
+        info: dict[str, object] = {
             "action_mask": self._last_mask.copy(),
             "cvar_cost": float(risk_cost),
             "nofly_steps": nfz_hits,

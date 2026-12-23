@@ -1,8 +1,5 @@
-"""CompositeCandidateGenerator (M09): combines 3D Dubins, Hybrid A*, and CasADi optimization."""
-from __future__ import annotations
-
 import itertools
-from typing import Optional
+from typing import Final, Protocol
 
 from uavlm.interfaces import (
     CandidateSet,
@@ -15,29 +12,34 @@ from uavlm.interfaces import (
 )
 from uavlm.planning.dubins3d import Dubins3DGenerator
 from uavlm.planning.evaluator import FeasibilityRiskEvaluator
-from uavlm.planning.flow_matching import FlowMatchingTrajectoryGenerator
 from uavlm.planning.kinodynamic import KinodynamicSearchGenerator
 from uavlm.planning.optimizer import CasadiTrajectoryOptimizer
 
 
+class _TrajectorySubGenerator(Protocol):
+    def reset(self) -> None: ...
+
+    def generate_trajectories(
+        self,
+        state: VehicleState,
+        goal: SubGoal,
+        platform: PlatformLimits,
+        world: WorldMap | None = None,
+        *,
+        prefix: str = ...,
+    ) -> list[Trajectory]: ...
+
+
 class CompositeCandidateGenerator:
-    """Multi-family fixed-wing trajectory generator (M09).
-
-    Combines:
-      1. Analytical 3D Dubins (CSC/CCC + helix + left/right no-fly detours + eco speed)
-      2. Kinodynamic Hybrid A* search (guaranteed obstacle-aware lattice path)
-      3. Optional CasADi/IPOPT constrained trajectory optimization seeded from the best feasible path
-    """
-
-    source = "M09"
+    source: Final[str] = "M09"
 
     def __init__(
         self,
         *,
-        dubins: Optional[Dubins3DGenerator] = None,
-        kinodynamic: Optional[KinodynamicSearchGenerator] = None,
-        optimizer: Optional[CasadiTrajectoryOptimizer] = None,
-        flow_generator: Optional[FlowMatchingTrajectoryGenerator] = None,
+        dubins: Dubins3DGenerator | None = None,
+        kinodynamic: KinodynamicSearchGenerator | None = None,
+        optimizer: CasadiTrajectoryOptimizer | None = None,
+        flow_generator: _TrajectorySubGenerator | None = None,
         enable_kinodynamic: bool = True,
         enable_optimizer: bool = True,
         enable_flow_matching: bool = False,
@@ -66,21 +68,24 @@ class CompositeCandidateGenerator:
         state: VehicleState,
         goal: SubGoal,
         platform: PlatformLimits,
-        world: Optional[WorldMap] = None,
+        world: WorldMap | None = None,
     ) -> CandidateSet:
         seq = next(self._ids)
         cands: list[Trajectory] = []
 
-        # 1. Analytical 3D Dubins family (direct, CW/CCW orbit, left/right no-fly detours, eco)
-        cands.extend(self.dubins.generate_trajectories(state, goal, platform, world, prefix=f"d3d-{goal.goal_id}-{seq}"))
+        cands.extend(
+            self.dubins.generate_trajectories(
+                state, goal, platform, world, prefix=f"d3d-{goal.goal_id}-{seq}"
+            )
+        )
 
-        # 2. Kinodynamic Hybrid A*
         if self.enable_kinodynamic:
             cands.extend(
-                self.kinodynamic.generate_trajectories(state, goal, platform, world, prefix=f"ha-{goal.goal_id}-{seq}")
+                self.kinodynamic.generate_trajectories(
+                    state, goal, platform, world, prefix=f"ha-{goal.goal_id}-{seq}"
+                )
             )
 
-        # 2b. Optional S8 Conditional Flow Matching generative candidates
         if self.enable_flow_matching and self.flow_generator is not None:
             cands.extend(
                 self.flow_generator.generate_trajectories(
@@ -88,12 +93,17 @@ class CompositeCandidateGenerator:
                 )
             )
 
-        # 3. CasADi constrained optimization seeded from the shortest feasible candidate (if any)
         if self.enable_optimizer and cands:
             feasible_seeds = [
-                c for c in cands if self._quick_check.check_trajectory(c, state, platform, world) is None
+                c
+                for c in cands
+                if self._quick_check.check_trajectory(c, state, platform, world) is None
             ]
-            seed = min(feasible_seeds, key=lambda t: t.times[-1] - t.times[0]) if feasible_seeds else cands[0]
+            seed = (
+                min(feasible_seeds, key=lambda t: t.times[-1] - t.times[0])
+                if feasible_seeds
+                else cands[0]
+            )
             opt_traj = self.optimizer.optimize_seed(
                 seed, state, goal, platform, world, traj_id=f"opt-{goal.goal_id}-{seq}"
             )

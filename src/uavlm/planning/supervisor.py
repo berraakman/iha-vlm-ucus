@@ -1,10 +1,7 @@
-"""ReferenceSupervisor (M12 + M13): bounded refinement followed by full-horizon feasibility re-check."""
-from __future__ import annotations
-
 import itertools
 import math
 from dataclasses import dataclass
-from typing import Optional
+from typing import Final
 
 from uavlm.interfaces import (
     CandidateSet,
@@ -19,28 +16,31 @@ from uavlm.interfaces import (
 )
 from uavlm.planning.evaluator import EvaluatorConfig, FeasibilityRiskEvaluator
 
+_MIN_SMOOTH_PTS: Final[int] = 4
+_MIN_LAT_EPS: Final[float] = 1e-6
+_MIN_HORIZ_M: Final[float] = 0.2
+_MIN_REFINED_PTS: Final[int] = 2
 
-@dataclass(frozen=True)
+
+@dataclass(frozen=True, slots=True)
 class SupervisorConfig:
     max_lateral_shift_m: float = 8.0
     max_altitude_shift_m: float = 5.0
     speed_margin_mps: float = 1.0
     alt_buffer_m: float = 5.0
-    smoothing_weight: float = 0.25  # Laplacian weight for interior points
+    smoothing_weight: float = 0.25
     smoothing_passes: int = 2
 
 
 class BoundedReferenceSupervisor:
-    """M12 + M13 implementation: bounded speed/lateral/altitude refinement + full-horizon check."""
-
-    source = "M12"
+    source: Final[str] = "M12"
 
     def __init__(
         self,
-        config: SupervisorConfig = SupervisorConfig(),
-        evaluator: Optional[FeasibilityRiskEvaluator] = None,
+        config: SupervisorConfig | None = None,
+        evaluator: FeasibilityRiskEvaluator | None = None,
     ) -> None:
-        self.cfg = config
+        self.cfg = config if config is not None else SupervisorConfig()
         self.evaluator = evaluator or FeasibilityRiskEvaluator(EvaluatorConfig(nofly_buffer_m=10.0))
         self._ids = itertools.count(1)
 
@@ -54,7 +54,7 @@ class BoundedReferenceSupervisor:
         candidates: CandidateSet,
         state: VehicleState,
         platform: PlatformLimits,
-        world: Optional[WorldMap] = None,
+        world: WorldMap | None = None,
     ) -> Reference:
         seq = next(self._ids)
         hdr = Header(
@@ -75,7 +75,9 @@ class BoundedReferenceSupervisor:
                 fallback_requested=True,
             )
 
-        raw = next((c for c in candidates.candidates if c.traj_id == selection.selected_traj_id), None)
+        raw = next(
+            (c for c in candidates.candidates if c.traj_id == selection.selected_traj_id), None
+        )
         if raw is None:
             return Reference(
                 header=hdr,
@@ -91,7 +93,6 @@ class BoundedReferenceSupervisor:
         if violation is None:
             return Reference(header=hdr, ref_id=ref_id, trajectory=refined, accepted=True)
 
-        # If bounded smoothing introduced an edge violation, fall back to verifying the raw trajectory
         raw_violation = self.evaluator.check_trajectory(raw, state, platform, world)
         if raw_violation is None:
             return Reference(header=hdr, ref_id=ref_id, trajectory=raw, accepted=True)
@@ -105,33 +106,35 @@ class BoundedReferenceSupervisor:
             fallback_requested=True,
         )
 
+    def _smooth_interior(self, orig: tuple[Vec3, ...]) -> list[list[float]]:
+        cfg = self.cfg
+        pts = [list(p) for p in orig]
+        n_pts = len(pts)
+        if n_pts < _MIN_SMOOTH_PTS or cfg.smoothing_passes <= 0:
+            return pts
+        w = max(0.0, min(0.5, cfg.smoothing_weight))
+        for _ in range(cfg.smoothing_passes):
+            nxt = [list(p) for p in pts]
+            for i in range(1, n_pts - 1):
+                sn = (1.0 - w) * pts[i][0] + 0.5 * w * (pts[i - 1][0] + pts[i + 1][0])
+                se = (1.0 - w) * pts[i][1] + 0.5 * w * (pts[i - 1][1] + pts[i + 1][1])
+                sd = (1.0 - w) * pts[i][2] + 0.5 * w * (pts[i - 1][2] + pts[i + 1][2])
+                dn, de = sn - orig[i][0], se - orig[i][1]
+                lat = math.hypot(dn, de)
+                if lat > cfg.max_lateral_shift_m and lat > _MIN_LAT_EPS:
+                    scale = cfg.max_lateral_shift_m / lat
+                    sn = orig[i][0] + dn * scale
+                    se = orig[i][1] + de * scale
+                dd = max(-cfg.max_altitude_shift_m, min(cfg.max_altitude_shift_m, sd - orig[i][2]))
+                nxt[i] = [sn, se, orig[i][2] + dd]
+            pts = nxt
+        return pts
+
     def _refine(self, traj: Trajectory, platform: PlatformLimits, seq: int) -> Trajectory:
         cfg = self.cfg
-        pts = [list(p) for p in traj.positions_ned]
+        pts = self._smooth_interior(traj.positions_ned)
         n_pts = len(pts)
-        orig = traj.positions_ned
 
-        # 1. Bounded Laplacian lateral & vertical smoothing on interior points
-        if n_pts >= 4 and cfg.smoothing_passes > 0:
-            w = max(0.0, min(0.5, cfg.smoothing_weight))
-            for _ in range(cfg.smoothing_passes):
-                nxt = [list(p) for p in pts]
-                for i in range(1, n_pts - 1):
-                    sn = (1.0 - w) * pts[i][0] + 0.5 * w * (pts[i - 1][0] + pts[i + 1][0])
-                    se = (1.0 - w) * pts[i][1] + 0.5 * w * (pts[i - 1][1] + pts[i + 1][1])
-                    sd = (1.0 - w) * pts[i][2] + 0.5 * w * (pts[i - 1][2] + pts[i + 1][2])
-                    # Enforce bounded shift relative to original candidate
-                    dn, de = sn - orig[i][0], se - orig[i][1]
-                    lat = math.hypot(dn, de)
-                    if lat > cfg.max_lateral_shift_m and lat > 1e-6:
-                        scale = cfg.max_lateral_shift_m / lat
-                        sn = orig[i][0] + dn * scale
-                        se = orig[i][1] + de * scale
-                    dd = max(-cfg.max_altitude_shift_m, min(cfg.max_altitude_shift_m, sd - orig[i][2]))
-                    nxt[i] = [sn, se, orig[i][2] + dd]
-                pts = nxt
-
-        # 2. Enforce safe altitude floor and climb/descent rate bounds + speed clamping
         min_alt = platform.min_safe_altitude_m + cfg.alt_buffer_m
         v_lo = platform.v_min_mps + cfg.speed_margin_mps
         v_hi = platform.v_max_mps - cfg.speed_margin_mps
@@ -140,7 +143,9 @@ class BoundedReferenceSupervisor:
         max_climb_slope = math.tan(0.85 * platform.climb_angle_max_rad)
         max_desc_slope = math.tan(0.85 * platform.descent_angle_max_rad)
 
-        refined_pts: list[Vec3] = [(float(pts[0][0]), float(pts[0][1]), float(min(pts[0][2], -min_alt)))]
+        refined_pts: list[Vec3] = [
+            (float(pts[0][0]), float(pts[0][1]), float(min(pts[0][2], -min_alt)))
+        ]
         refined_times: list[float] = [float(traj.times[0])]
         refined_speeds: list[float] = [speeds[0]]
 
@@ -149,7 +154,7 @@ class BoundedReferenceSupervisor:
             dn = pts[i][0] - p_prev[0]
             de = pts[i][1] - p_prev[1]
             horiz = math.hypot(dn, de)
-            if horiz < 0.2:
+            if horiz < _MIN_HORIZ_M:
                 continue
             prev_alt = -p_prev[2]
             des_alt = max(-pts[i][2], min_alt)
@@ -165,7 +170,7 @@ class BoundedReferenceSupervisor:
             refined_times.append(float(t_next))
             refined_speeds.append(speeds[i])
 
-        if len(refined_pts) < 2:
+        if len(refined_pts) < _MIN_REFINED_PTS:
             return traj
 
         return Trajectory(

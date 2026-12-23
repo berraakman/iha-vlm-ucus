@@ -1,57 +1,57 @@
-"""Conditional Flow Matching (CFM) 3D trajectory candidate generator (S8, optional M07/M08).
-
-Learns a lightweight continuous-time velocity field ``v_theta(x_t, t, cond)`` in the vehicle's
-heading-aligned local frame over ``M`` 3D trajectory control points using Optimal-Transport
-Conditional Flow Matching (Lipman et al. 2023):
-
-    x_t = (1 - t) * x_0 + t * x_1,   x_0 ~ N(0, I),   target u_t = x_1 - x_0
-
-At inference time, integrates ``dx/dt = v_theta(x, t, cond)`` from multiple seeded Gaussian
-noise draws using midpoint (RK2) steps in ~2-4 ms, generating diverse multi-modal 3D candidates
-tagged with ``generator="flow_matching"`` that complement analytical Dubins and Hybrid A*.
-"""
-from __future__ import annotations
-
 import itertools
 import math
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Final, Self, cast, override
 
 import numpy as np
 import torch
-import torch.nn as nn
+from numpy.typing import NDArray
+from torch import nn
 
+from uavlm.eval.methods import default_modules
 from uavlm.interfaces import (
     CandidateSet,
+    EvaluationSet,
+    GroundingResult,
     Header,
     PlatformLimits,
     Scenario,
+    Selection,
     SubGoal,
-    SubGoalKind,
     Trajectory,
-    Vec2,
     Vec3,
     VehicleState,
     WorldMap,
 )
 from uavlm.planning.dubins3d import (
     _ORBIT_KINDS,
+    Dubins3DGenerator,
     _append_orbit_loop,
     _safe_orbit_radius,
-    wrap_angle,
 )
+from uavlm.planning.evaluator import FeasibilityRiskEvaluator
+from uavlm.planning.kinodynamic import KinodynamicSearchGenerator
+from uavlm.planning.supervisor import BoundedReferenceSupervisor
+from uavlm.runtime.loop import LoopConfig, MissionLoop
+from uavlm.selection.rule_based import RuleBasedSelector
+from uavlm.sim.config import SimConfig, wind_from
 
-_NORM_XY = 600.0
-_NORM_Z = 150.0
-_NORM_V = 35.0
+_NORM_XY: Final[float] = 600.0
+_NORM_Z: Final[float] = 150.0
+_NORM_V: Final[float] = 35.0
+_MIN_COURSE_SPEED_MPS: Final[float] = 5.0
+_MIN_SMOOTH_PTS: Final[int] = 4
+_MIN_DECODE_PTS: Final[int] = 2
+_MIN_STEP_HORIZ_M: Final[float] = 1.0
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class FlowMatchingConfig:
-    num_ctrl_pts: int = 12  # control points along the initial ~24 s horizon
+    num_ctrl_pts: int = 12
     horizon_s: float = 24.0
-    cond_dim: int = 10  # [gx, gy, gz, nx, ny, nr, is_orbit, wx, wy, v_norm]
+    cond_dim: int = 10
     hidden_dim: int = 128
     num_ode_steps: int = 8
     num_samples: int = 3
@@ -59,11 +59,9 @@ class FlowMatchingConfig:
 
 
 class VelocityFieldNet(nn.Module):
-    """MLP predicting velocity ``dx/dt`` for Conditional Flow Matching."""
-
     def __init__(self, state_dim: int, cond_dim: int, hidden: int = 128) -> None:
         super().__init__()
-        in_dim = state_dim + cond_dim + 4  # +4 sinusoidal time embedding
+        in_dim = state_dim + cond_dim + 4
         self.net = nn.Sequential(
             nn.Linear(in_dim, hidden),
             nn.SiLU(),
@@ -74,8 +72,8 @@ class VelocityFieldNet(nn.Module):
             nn.Linear(hidden, state_dim),
         )
 
+    @override
     def forward(self, x: torch.Tensor, t: torch.Tensor, cond: torch.Tensor) -> torch.Tensor:
-        # t shape: (B, 1)
         t_emb = torch.cat(
             [
                 t,
@@ -85,19 +83,18 @@ class VelocityFieldNet(nn.Module):
             ],
             dim=-1,
         )
-        return self.net(torch.cat([x, t_emb, cond], dim=-1))
+        return cast("torch.Tensor", self.net(torch.cat([x, t_emb, cond], dim=-1)))
 
 
 def _local_heading(state: VehicleState) -> float:
     vn, ve = state.velocity_ned[0], state.velocity_ned[1]
-    return math.atan2(ve, vn) if math.hypot(vn, ve) > 5.0 else state.heading_rad
+    return math.atan2(ve, vn) if math.hypot(vn, ve) > _MIN_COURSE_SPEED_MPS else state.heading_rad
 
 
-def _world_to_local(n: float, e: float, alt: float, p0: Vec3, h0: float) -> tuple[float, float, float]:
+def _world_to_local(n: float, e: float, alt: float, p0: Vec3, h0: float) -> Vec3:
     dn = n - p0[0]
     de = e - p0[1]
     ch, sh = math.cos(h0), math.sin(h0)
-    # x = forward along h0, y = right of h0, z = delta altitude (+up)
     lx = ch * dn + sh * de
     ly = -sh * dn + ch * de
     lz = alt - (-p0[2])
@@ -116,18 +113,21 @@ def build_flow_condition(
     state: VehicleState,
     goal: SubGoal,
     platform: PlatformLimits,
-    world: Optional[WorldMap] = None,
-) -> np.ndarray:
-    """10-D heading-invariant conditioning vector for flow matching."""
+    world: WorldMap | None = None,
+) -> NDArray[np.float32]:
     h0 = _local_heading(state)
     p0 = state.position_ned
-    gx, gy, gz = _world_to_local(goal.target_ned[0], goal.target_ned[1], -goal.target_ned[2], p0, h0)
+    gx, gy, gz = _world_to_local(
+        goal.target_ned[0], goal.target_ned[1], -goal.target_ned[2], p0, h0
+    )
 
-    # Nearest no-fly obstacle in local frame (or far away if none)
     nx_l, ny_l, nr = 2.0, 0.0, 0.0
     nfz = world.no_fly_objects() if world is not None else ()
     if nfz:
-        nearest = min(nfz, key=lambda o: math.hypot(o.position_ned[0] - p0[0], o.position_ned[1] - p0[1]))
+        nearest = min(
+            nfz,
+            key=lambda o: math.hypot(o.position_ned[0] - p0[0], o.position_ned[1] - p0[1]),
+        )
         ox, oy, _ = _world_to_local(nearest.position_ned[0], nearest.position_ned[1], 0.0, p0, h0)
         nx_l = float(np.clip(ox / _NORM_XY, -2.5, 2.5))
         ny_l = float(np.clip(oy / _NORM_XY, -2.5, 2.5))
@@ -158,8 +158,7 @@ def encode_trajectory_local(
     traj: Trajectory,
     state: VehicleState,
     cfg: FlowMatchingConfig,
-) -> np.ndarray:
-    """Encode a feasible trajectory into normalized local control points of shape ``(3*M,)``."""
+) -> NDArray[np.float32]:
     M = cfg.num_ctrl_pts
     h0 = _local_heading(state)
     p0 = state.position_ned
@@ -179,14 +178,13 @@ def encode_trajectory_local(
 
 
 def decode_trajectory_local(
-    vec: np.ndarray,
+    vec: NDArray[np.float32],
     traj_id: str,
     state: VehicleState,
     goal: SubGoal,
     platform: PlatformLimits,
     cfg: FlowMatchingConfig,
 ) -> Trajectory:
-    """Decode ``(3*M,)`` local control points into a smooth, strictly-increasing 3D Trajectory."""
     M = cfg.num_ctrl_pts
     pts_l = vec.reshape(M, 3)
     h0 = _local_heading(state)
@@ -207,9 +205,8 @@ def decode_trajectory_local(
         )
         raw_world.append((wx, wy, min(wd, -min_alt)))
 
-    # 1-pass gentle smoothing + chord arc-length timestamps + climb/descent projection
     pts = [list(p) for p in raw_world]
-    if len(pts) >= 4:
+    if len(pts) >= _MIN_SMOOTH_PTS:
         sm = [list(p) for p in pts]
         for i in range(1, len(pts) - 1):
             sm[i][0] = 0.5 * pts[i][0] + 0.25 * (pts[i - 1][0] + pts[i + 1][0])
@@ -217,30 +214,26 @@ def decode_trajectory_local(
             sm[i][2] = 0.5 * pts[i][2] + 0.25 * (pts[i - 1][2] + pts[i + 1][2])
         pts = sm
 
-    # If orbit-type goal and final point is close to orbit radius, append clean orbit tail
-    if goal.kind in _ORBIT_KINDS and len(pts) >= 2:
+    if goal.kind in _ORBIT_KINDS and len(pts) >= _MIN_DECODE_PTS:
         cn, ce = goal.target_ned[0], goal.target_ned[1]
         r_orb = _safe_orbit_radius(goal, platform, v, margin=1.2)
         end = pts[-1]
         prev = pts[-2]
         if math.hypot(end[0] - cn, end[1] - ce) < max(goal.accept_radius_m * 1.4, r_orb * 1.6):
             hdg_e = math.atan2(end[1] - prev[1], end[0] - prev[0])
-            # Pick CW/CCW matching current angular momentum around center
             cross = (end[0] - cn) * math.sin(hdg_e) - (end[1] - ce) * math.cos(hdg_e)
-            cw = cross >= 0.0
-            orb = _append_orbit_loop((end[0], end[1], hdg_e), (cn, ce), r_orb, cw=cw, laps=1.0, step_m=22.0)
+            orb = _append_orbit_loop(
+                (end[0], end[1], hdg_e), (cn, ce), r_orb, cw=cross >= 0.0, laps=1.0, step_m=22.0
+            )
             alt_g = max(-goal.target_ned[2], min_alt)
-            for on, oe, _ in orb:
-                pts.append([on, oe, -alt_g])
+            pts.extend([on, oe, -alt_g] for on, oe, _ in orb)
 
     positions: list[Vec3] = [(float(pts[0][0]), float(pts[0][1]), float(min(pts[0][2], -min_alt)))]
     times: list[float] = [float(state.time)]
     for i in range(1, len(pts)):
         prev_p = positions[-1]
-        dn = pts[i][0] - prev_p[0]
-        de = pts[i][1] - prev_p[1]
-        horiz = math.hypot(dn, de)
-        if horiz < 1.0:
+        horiz = math.hypot(pts[i][0] - prev_p[0], pts[i][1] - prev_p[1])
+        if horiz < _MIN_STEP_HORIZ_M:
             continue
         prev_alt = -prev_p[2]
         des_alt = max(-pts[i][2], min_alt)
@@ -253,8 +246,14 @@ def decode_trajectory_local(
         positions.append((float(pts[i][0]), float(pts[i][1]), float(-des_alt)))
         times.append(float(times[-1] + max(seg_3d / v, 1e-3)))
 
-    if len(positions) < 2:
-        positions.append((positions[0][0] + 25.0 * math.cos(h0), positions[0][1] + 25.0 * math.sin(h0), positions[0][2]))
+    if len(positions) < _MIN_DECODE_PTS:
+        positions.append(
+            (
+                positions[0][0] + 25.0 * math.cos(h0),
+                positions[0][1] + 25.0 * math.sin(h0),
+                positions[0][2],
+            )
+        )
         times.append(float(times[0] + 25.0 / v))
 
     return Trajectory(
@@ -266,27 +265,20 @@ def decode_trajectory_local(
     )
 
 
-@dataclass(frozen=True)
-class FlowTrainResult:
-    generator: "FlowMatchingTrajectoryGenerator"
-    samples: int
-    final_loss: float
-
-
 class FlowMatchingTrajectoryGenerator:
-    """S8 Conditional Flow Matching candidate generator (``generator="flow_matching"``)."""
-
-    source = "M08-flow-matching"
+    source: Final[str] = "M08-flow-matching"
 
     def __init__(
         self,
-        config: FlowMatchingConfig = FlowMatchingConfig(),
-        model: Optional[VelocityFieldNet] = None,
+        config: FlowMatchingConfig | None = None,
+        model: VelocityFieldNet | None = None,
         seed: int = 0,
     ) -> None:
-        self.cfg = config
-        self.state_dim = 3 * config.num_ctrl_pts
-        self.model = model or VelocityFieldNet(self.state_dim, config.cond_dim, config.hidden_dim)
+        self.cfg = config if config is not None else FlowMatchingConfig()
+        self.state_dim = 3 * self.cfg.num_ctrl_pts
+        self.model = model or VelocityFieldNet(
+            self.state_dim, self.cfg.cond_dim, self.cfg.hidden_dim
+        )
         self.model.eval()
         self._seed = seed
         self._ids = itertools.count(1)
@@ -297,11 +289,11 @@ class FlowMatchingTrajectoryGenerator:
     def save(self, path: str | Path) -> Path:
         p = Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
-        torch.save({"config": self.cfg.__dict__, "state_dict": self.model.state_dict()}, p)
+        torch.save({"config": asdict(self.cfg), "state_dict": self.model.state_dict()}, p)
         return p
 
     @classmethod
-    def load(cls, path: str | Path, *, seed: int = 0) -> "FlowMatchingTrajectoryGenerator":
+    def load(cls, path: str | Path, *, seed: int = 0) -> Self:
         payload = torch.load(Path(path), map_location="cpu", weights_only=True)
         cfg = FlowMatchingConfig(**payload["config"])
         gen = cls(config=cfg, seed=seed)
@@ -314,10 +306,12 @@ class FlowMatchingTrajectoryGenerator:
         state: VehicleState,
         goal: SubGoal,
         platform: PlatformLimits,
-        world: Optional[WorldMap] = None,
+        world: WorldMap | None = None,
     ) -> CandidateSet:
         seq = next(self._ids)
-        cands = self.generate_trajectories(state, goal, platform, world, prefix=f"fm-{goal.goal_id}-{seq}")
+        cands = self.generate_trajectories(
+            state, goal, platform, world, prefix=f"fm-{goal.goal_id}-{seq}"
+        )
         return CandidateSet(
             header=Header(
                 msg_id=f"CS-{seq:06d}",
@@ -334,7 +328,7 @@ class FlowMatchingTrajectoryGenerator:
         state: VehicleState,
         goal: SubGoal,
         platform: PlatformLimits,
-        world: Optional[WorldMap] = None,
+        world: WorldMap | None = None,
         prefix: str = "fm",
     ) -> list[Trajectory]:
         cfg = self.cfg
@@ -342,10 +336,9 @@ class FlowMatchingTrajectoryGenerator:
         cond_np = build_flow_condition(state, goal, platform, world)
         cond = torch.as_tensor(cond_np, dtype=torch.float32).unsqueeze(0).repeat(K, 1)
 
-        # Deterministic per-call noise draws (first sample = zero-mean mode, rest = diverse exploration)
-        rng = np.random.default_rng(self._seed + int(round(state.time * 10.0)))
+        rng = np.random.default_rng(self._seed + round(state.time * 10.0))
         z0 = rng.normal(0.0, cfg.noise_scale, size=(K, self.state_dim)).astype(np.float32)
-        z0[0] *= 0.15  # low-variance near-mode trajectory
+        z0[0] *= 0.15
         x = torch.from_numpy(z0)
 
         dt = 1.0 / cfg.num_ode_steps
@@ -361,68 +354,119 @@ class FlowMatchingTrajectoryGenerator:
                 x = x + dt * v2
 
         samples = x.cpu().numpy()
-        out: list[Trajectory] = []
-        for i in range(K):
-            if not np.all(np.isfinite(samples[i])):
-                continue
-            out.append(decode_trajectory_local(samples[i], f"{prefix}-s{i}", state, goal, platform, cfg))
-        return out
+        return [
+            decode_trajectory_local(samples[i], f"{prefix}-s{i}", state, goal, platform, cfg)
+            for i in range(K)
+            if np.all(np.isfinite(samples[i]))
+        ]
+
+
+@dataclass(frozen=True, slots=True)
+class FlowTrainResult:
+    generator: FlowMatchingTrajectoryGenerator
+    samples: int
+    final_loss: float
+
+
+class _ClassicalCollectorGenerator:
+    source: Final[str] = "M09-fm-collect"
+
+    def __init__(self) -> None:
+        self._dubins = Dubins3DGenerator()
+        self._kinodynamic = KinodynamicSearchGenerator()
+        self._ids = itertools.count(1)
+
+    def reset(self) -> None:
+        self._ids = itertools.count(1)
+        self._dubins.reset()
+        self._kinodynamic.reset()
+
+    def generate(
+        self,
+        state: VehicleState,
+        goal: SubGoal,
+        platform: PlatformLimits,
+        world: WorldMap | None = None,
+    ) -> CandidateSet:
+        seq = next(self._ids)
+        cands = self._dubins.generate_trajectories(
+            state, goal, platform, world, prefix=f"d3d-{goal.goal_id}-{seq}"
+        )
+        cands.extend(
+            self._kinodynamic.generate_trajectories(
+                state, goal, platform, world, prefix=f"ha-{goal.goal_id}-{seq}"
+            )
+        )
+        return CandidateSet(
+            header=Header(
+                msg_id=f"CS-{seq:06d}",
+                source=self.source,
+                stamp=state.time,
+                parent_ids=(state.header.msg_id,),
+            ),
+            goal_id=goal.goal_id,
+            candidates=tuple(cands),
+        )
 
 
 def train_flow_matching_generator(
     scenarios: Sequence[Scenario],
     platform: PlatformLimits,
-    sim_config: object,
+    sim_config: SimConfig,
     *,
     episodes_per_scenario: int = 3,
     epochs: int = 80,
     batch_size: int = 64,
     lr: float = 2e-3,
-    config: FlowMatchingConfig = FlowMatchingConfig(),
+    config: FlowMatchingConfig | None = None,
     seed: int = 0,
 ) -> FlowTrainResult:
-    """Collect feasible classical trajectories from rollouts and train OT-CFM velocity field."""
-    from dataclasses import replace
-
-    from uavlm.eval.methods import default_modules
-    from uavlm.planning.dubins3d import Dubins3DGenerator
-    from uavlm.planning.evaluator import FeasibilityRiskEvaluator
-    from uavlm.planning.generator import CompositeCandidateGenerator
-    from uavlm.planning.supervisor import BoundedReferenceSupervisor
-    from uavlm.runtime.loop import LoopConfig, MissionLoop
-    from uavlm.selection.rule_based import RuleBasedSelector
-    from uavlm.sim.config import SimConfig, wind_from
-
-    assert isinstance(sim_config, SimConfig)
+    cfg = config if config is not None else FlowMatchingConfig()
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
 
-    xs_data: list[np.ndarray] = []
-    cs_data: list[np.ndarray] = []
+    xs_data: list[NDArray[np.float32]] = []
+    cs_data: list[NDArray[np.float32]] = []
 
-    comp_gen = CompositeCandidateGenerator(enable_kinodynamic=True, enable_optimizer=False)
     evaluator = FeasibilityRiskEvaluator()
     selector = RuleBasedSelector()
 
     class _RecorderSelector:
-        source = "M11-fm-collect"
+        source: Final[str] = "M11-fm-collect"
 
         def reset(self) -> None:
             selector.reset()
 
-        def select(self, cands, evals, grounding, state, goal=None, platform=None, world=None):
+        def select(
+            self,
+            candidates: CandidateSet,
+            evaluations: EvaluationSet,
+            grounding: GroundingResult,
+            state: VehicleState,
+            goal: SubGoal | None = None,
+            platform: PlatformLimits | None = None,
+            world: WorldMap | None = None,
+        ) -> Selection:
             if goal is not None and platform is not None:
                 cond = build_flow_condition(state, goal, platform, world)
-                for tr, ev in zip(cands.candidates, evals.evaluations):
+                for tr, ev in zip(candidates.candidates, evaluations.evaluations, strict=True):
                     if ev.feasible:
-                        xs_data.append(encode_trajectory_local(tr, state, config))
+                        xs_data.append(encode_trajectory_local(tr, state, cfg))
                         cs_data.append(cond)
-            return selector.select(cands, evals, grounding, state, goal=goal, platform=platform, world=world)
+            return selector.select(
+                candidates,
+                evaluations,
+                grounding,
+                state,
+                goal=goal,
+                platform=platform,
+                world=world,
+            )
 
     mods = default_modules(
         platform,
         sim_config,
-        generator=comp_gen,
+        generator=_ClassicalCollectorGenerator(),
         evaluator=evaluator,
         selector=_RecorderSelector(),
         supervisor=BoundedReferenceSupervisor(),
@@ -433,10 +477,15 @@ def train_flow_matching_generator(
         for ep in range(episodes_per_scenario):
             w_spd = float(rng.uniform(0.0, 9.0))
             w_dir = float(rng.uniform(0.0, 360.0))
-            sc_ep = replace(sc, wind_ned=wind_from(w_spd, w_dir), gust_std_mps=float(rng.uniform(0.0, 1.2)), seed=seed + ep)
+            sc_ep = replace(
+                sc,
+                wind_ned=wind_from(w_spd, w_dir),
+                gust_std_mps=float(rng.uniform(0.0, 1.2)),
+                seed=seed + ep,
+            )
             loop.run(sc_ep, method="fm_collect")
 
-    gen = FlowMatchingTrajectoryGenerator(config=config, seed=seed)
+    gen = FlowMatchingTrajectoryGenerator(config=cfg, seed=seed)
     if not xs_data:
         return FlowTrainResult(generator=gen, samples=0, final_loss=float("nan"))
 

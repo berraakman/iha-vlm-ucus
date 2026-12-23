@@ -1,4 +1,3 @@
-"""Learning package (Recep Kaan Karaman): S4/S5 Gymnasium RL env, supervised pretraining, CVaR-PPO."""
 from uavlm.learning.cvar_ppo import (
     CvarRewardWrapper,
     PretrainResult,

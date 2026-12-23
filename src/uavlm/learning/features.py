@@ -1,11 +1,9 @@
-"""Feature extraction for learned candidate selection (S4/S5)."""
-from __future__ import annotations
-
 import math
 from dataclasses import dataclass
-from typing import Optional
+from typing import Final
 
 import numpy as np
+from numpy.typing import NDArray
 
 from uavlm.interfaces import (
     CandidateSet,
@@ -18,7 +16,7 @@ from uavlm.interfaces import (
     VehicleState,
 )
 
-_KIND_INDEX = {
+_KIND_INDEX: Final[dict[SubGoalKind, int]] = {
     SubGoalKind.GOTO: 0,
     SubGoalKind.OBSERVE: 1,
     SubGoalKind.ORBIT: 2,
@@ -26,14 +24,24 @@ _KIND_INDEX = {
     SubGoalKind.RETURN: 4,
     SubGoalKind.LOITER: 5,
 }
-_GEN_INDEX = {"dubins3d": 0.0, "hybrid_astar": 0.5, "opt": 1.0}
+_GEN_INDEX: Final[dict[str, float]] = {"dubins3d": 0.0, "hybrid_astar": 0.5, "opt": 1.0}
+_DOUBT_MAP: Final[dict[ClaimStatus, float]] = {
+    ClaimStatus.SUPPORTED: 0.0,
+    ClaimStatus.UNKNOWN: 0.45,
+    ClaimStatus.STALE: 0.55,
+    ClaimStatus.CONFLICT: 0.85,
+    ClaimStatus.CONTRADICTED: 1.0,
+}
+_DEFAULT_CRUISE_MPS: Final[float] = 25.0
+_MIN_WIND_MAG_MPS: Final[float] = 0.1
+_DEFAULT_CLEARANCE_M: Final[float] = 200.0
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class FeatureConfig:
     max_candidates: int = 8
-    per_cand_dim: int = 9  # [present, feasible, risk, energy_norm, obs_q, effort_norm, dur_norm, gen_code, min_clear_norm]
-    global_dim: int = 12   # [alt_norm, va_norm, wind_mag, wind_rel, dist_goal, goal_kind_norm, min_dur, doubt_mean, doubt_max, frac_ungrounded, feasible_frac, age_s]
+    per_cand_dim: int = 9
+    global_dim: int = 12
 
     @property
     def obs_dim(self) -> int:
@@ -45,41 +53,38 @@ def extract_selection_features(
     evaluations: EvaluationSet,
     grounding: GroundingResult,
     state: VehicleState,
-    goal: Optional[SubGoal] = None,
-    platform: Optional[PlatformLimits] = None,
-    config: FeatureConfig = FeatureConfig(),
-) -> tuple[np.ndarray, np.ndarray]:
-    """Build fixed-size observation vector ``obs`` and boolean ``action_mask`` of shape ``(K_max,)``."""
-    K = config.max_candidates
-    obs = np.zeros(config.obs_dim, dtype=np.float32)
+    goal: SubGoal | None = None,
+    platform: PlatformLimits | None = None,
+    config: FeatureConfig | None = None,
+) -> tuple[NDArray[np.float32], NDArray[np.bool_]]:
+    cfg = config if config is not None else FeatureConfig()
+    K = cfg.max_candidates
+    obs = np.zeros(cfg.obs_dim, dtype=np.float32)
     mask = np.zeros(K, dtype=bool)
 
-    v_c = platform.v_cruise_mps if platform else 25.0
+    v_c = platform.v_cruise_mps if platform else _DEFAULT_CRUISE_MPS
     alt_norm = float(np.clip(state.altitude_m / 200.0, 0.0, 2.0))
     va_norm = float(np.clip(state.airspeed_mps / max(v_c, 1.0), 0.0, 2.0))
     wn, we = state.wind_ned[0], state.wind_ned[1]
     w_mag = math.hypot(wn, we)
-    w_rel = math.cos(math.atan2(we, wn) - state.heading_rad) if w_mag > 0.1 else 0.0
+    w_rel = math.cos(math.atan2(we, wn) - state.heading_rad) if w_mag > _MIN_WIND_MAG_MPS else 0.0
 
     if goal is not None:
-        dist_g = math.hypot(goal.target_ned[0] - state.position_ned[0], goal.target_ned[1] - state.position_ned[1])
+        dist_g = math.hypot(
+            goal.target_ned[0] - state.position_ned[0],
+            goal.target_ned[1] - state.position_ned[1],
+        )
         kind_norm = _KIND_INDEX.get(goal.kind, 0) / 5.0
         min_dur = min(1.0, goal.min_duration_s / 60.0)
     else:
         dist_g, kind_norm, min_dur = 0.0, 0.0, 0.0
 
-    doubt_map = {
-        ClaimStatus.SUPPORTED: 0.0,
-        ClaimStatus.UNKNOWN: 0.45,
-        ClaimStatus.STALE: 0.55,
-        ClaimStatus.CONFLICT: 0.85,
-        ClaimStatus.CONTRADICTED: 1.0,
-    }
-    doubts = [doubt_map.get(c.status, 0.5) for c in grounding.claims]
+    doubts = [_DOUBT_MAP.get(c.status, 0.5) for c in grounding.claims]
     doubt_mean = float(sum(doubts) / len(doubts)) if doubts else 0.0
     doubt_max = float(max(doubts, default=0.0))
     frac_ungr = (
-        sum(1 for c in grounding.claims if c.status != ClaimStatus.SUPPORTED) / len(grounding.claims)
+        sum(1 for c in grounding.claims if c.status != ClaimStatus.SUPPORTED)
+        / len(grounding.claims)
         if grounding.claims
         else 0.0
     )
@@ -89,7 +94,7 @@ def extract_selection_features(
     feasible_evals = [e for e in evals if e.feasible]
     feasible_frac = len(feasible_evals) / max(1, len(evals))
 
-    obs[0:12] = np.array(
+    obs[0 : cfg.global_dim] = np.array(
         [
             alt_norm,
             va_norm,
@@ -116,9 +121,9 @@ def extract_selection_features(
         dur = (tr.times[-1] - tr.times[0]) if tr is not None else 0.0
         gen_code = _GEN_INDEX.get(tr.generator, 0.25) if tr is not None else 0.0
         extra_map = dict(ev.extra)
-        min_clear = float(extra_map.get("min_nofly_clearance_m", 200.0))
-        base = config.global_dim + i * config.per_cand_dim
-        obs[base : base + config.per_cand_dim] = np.array(
+        min_clear = float(extra_map.get("min_nofly_clearance_m", _DEFAULT_CLEARANCE_M))
+        base = cfg.global_dim + i * cfg.per_cand_dim
+        obs[base : base + cfg.per_cand_dim] = np.array(
             [
                 1.0,
                 1.0 if ev.feasible else 0.0,

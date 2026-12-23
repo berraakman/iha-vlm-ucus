@@ -1,25 +1,17 @@
-"""Supervised pretraining + CVaR-sensitive Recurrent PPO training utilities (S4 / S5).
-
-Implements:
-  1. ``SupervisedSelectorNet`` + ``pretrain_from_rule_selector``: collects demonstrations from
-     ``RuleBasedSelector`` and trains a PyTorch MLP selector with feasibility-masked cross-entropy.
-  2. ``CvarRewardWrapper``: Rockafellar-Uryasev (2000) empirical tail-risk shaping wrapper
-     penalizing excess risk ``max(0, c - nu_alpha) / alpha`` above the running ``(1 - alpha)``
-     Value-at-Risk quantile.
-  3. ``train_cvar_ppo``: trains ``sb3_contrib.RecurrentPPO`` on ``CvarRewardWrapper(UavSelectionEnv)``.
-"""
-from __future__ import annotations
-
-import platform as _platform
+import platform as platform_mod
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Final, cast, override
 
 import gymnasium as gym
 import numpy as np
 import torch
-import torch.nn as nn
+from numpy.typing import NDArray
+from sb3_contrib import RecurrentPPO
+from sb3_contrib.common.recurrent.policies import RecurrentActorCriticPolicy
+from torch import nn
 
 from uavlm.interfaces import (
     CandidateSet,
@@ -36,10 +28,27 @@ from uavlm.learning.features import FeatureConfig, extract_selection_features
 from uavlm.selection.rule_based import RuleBasedSelector
 from uavlm.sim.config import SimConfig
 
+type BcDataset = tuple[NDArray[np.float32], NDArray[np.bool_], NDArray[np.int64]]
+
+_MASKED_LOGIT: Final[float] = -1e9
+_MIN_CVAR_SAMPLES: Final[int] = 10
+
+
+def _disable_macos_mkldnn() -> None:
+    # Work around PyTorch 2.16 macOS ARM64 oneDNN LSTM primitive error
+    if platform_mod.system() == "Darwin":
+        torch.backends.mkldnn.set_flags(_enabled=False, _fp32_precision=None)
+
+
+def _categorical_logits(dist: object) -> torch.Tensor:
+    inner = getattr(dist, "distribution", None)
+    if not isinstance(inner, torch.distributions.Categorical):
+        msg = "Expected Categorical action distribution for discrete candidate selector"
+        raise TypeError(msg)
+    return cast("torch.Tensor", inner.logits)
+
 
 class SupervisedSelectorNet(nn.Module):
-    """Lightweight MLP scoring up to ``max_candidates`` trajectory candidates."""
-
     def __init__(self, obs_dim: int, max_candidates: int = 8, hidden: int = 128) -> None:
         super().__init__()
         self.net = nn.Sequential(
@@ -50,23 +59,36 @@ class SupervisedSelectorNet(nn.Module):
             nn.Linear(hidden, max_candidates),
         )
 
+    @override
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.net(x)
+        return cast("torch.Tensor", self.net(x))
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PretrainResult:
     model: SupervisedSelectorNet
     samples: int
     final_loss: float
     train_accuracy: float
-    dataset: Optional[tuple[np.ndarray, np.ndarray, np.ndarray]] = None
+    dataset: BcDataset | None = None
 
 
-def save_supervised_model(model: SupervisedSelectorNet, path: str | Path, feature_config: FeatureConfig = FeatureConfig()) -> Path:
+def save_supervised_model(
+    model: SupervisedSelectorNet,
+    path: str | Path,
+    feature_config: FeatureConfig | None = None,
+) -> Path:
+    cfg = feature_config if feature_config is not None else FeatureConfig()
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    torch.save({"obs_dim": feature_config.obs_dim, "max_candidates": feature_config.max_candidates, "state_dict": model.state_dict()}, p)
+    torch.save(
+        {
+            "obs_dim": cfg.obs_dim,
+            "max_candidates": cfg.max_candidates,
+            "state_dict": model.state_dict(),
+        },
+        p,
+    )
     return p
 
 
@@ -78,11 +100,8 @@ def load_supervised_model(path: str | Path) -> SupervisedSelectorNet:
     return model
 
 
-def load_ppo_model(path: str | Path) -> Any:
-    from sb3_contrib import RecurrentPPO
-
-    if _platform.system() == "Darwin" and hasattr(torch.backends, "mkldnn"):
-        torch.backends.mkldnn.enabled = False
+def load_ppo_model(path: str | Path) -> RecurrentPPO:
+    _disable_macos_mkldnn()
     return RecurrentPPO.load(str(path), device="cpu")
 
 
@@ -94,22 +113,22 @@ def pretrain_from_rule_selector(
     episodes: int = 4,
     epochs: int = 25,
     lr: float = 3e-3,
-    feature_config: FeatureConfig = FeatureConfig(),
+    feature_config: FeatureConfig | None = None,
     seed: int = 0,
 ) -> PretrainResult:
-    """Collect (obs, mask, expert_idx) rollouts from RuleBasedSelector and train SupervisedSelectorNet."""
+    cfg = feature_config if feature_config is not None else FeatureConfig()
     torch.manual_seed(seed)
     env = UavSelectionEnv(
         scenarios=scenarios,
         platform=platform,
         sim_config=sim_config,
-        feature_config=feature_config,
+        feature_config=cfg,
         randomization=DomainRandomization(enabled=True),
     )
     expert = RuleBasedSelector()
 
-    xs: list[np.ndarray] = []
-    ms: list[np.ndarray] = []
+    xs: list[NDArray[np.float32]] = []
+    ms: list[NDArray[np.bool_]] = []
     ys: list[int] = []
 
     def _expert_hook(
@@ -119,22 +138,27 @@ def pretrain_from_rule_selector(
         state: VehicleState,
         goal: SubGoal,
     ) -> Selection:
-        sel = expert.select(cands, evals, grounding, state, goal=goal, platform=platform, world=env.loop.sc.world)
-        obs, mask = extract_selection_features(cands, evals, grounding, state, goal, platform, feature_config)
+        sel = expert.select(
+            cands, evals, grounding, state, goal=goal, platform=platform, world=env.loop.sc.world
+        )
+        obs, mask = extract_selection_features(cands, evals, grounding, state, goal, platform, cfg)
         if sel.selected_traj_id is not None and np.any(mask):
-            idx = next((i for i, e in enumerate(evals.evaluations) if e.traj_id == sel.selected_traj_id), -1)
-            if 0 <= idx < feature_config.max_candidates and mask[idx]:
+            idx = next(
+                (i for i, e in enumerate(evals.evaluations) if e.traj_id == sel.selected_traj_id),
+                -1,
+            )
+            if 0 <= idx < cfg.max_candidates and mask[idx]:
                 xs.append(obs)
                 ms.append(mask)
                 ys.append(idx)
         return sel
 
     for ep in range(episodes):
-        sc = env._sample_scenario(seed + ep)  # noqa: SLF001
+        sc = env.sample_scenario(seed + ep)
         env.loop.selector_override = _expert_hook
         env.loop.run(sc, method="expert_collect")
 
-    model = SupervisedSelectorNet(feature_config.obs_dim, feature_config.max_candidates)
+    model = SupervisedSelectorNet(cfg.obs_dim, cfg.max_candidates)
     if not xs:
         return PretrainResult(model=model, samples=0, final_loss=float("nan"), train_accuracy=0.0)
 
@@ -147,14 +171,14 @@ def pretrain_from_rule_selector(
     final_loss = 0.0
     for _ in range(epochs):
         opt.zero_grad()
-        logits = model(X).masked_fill(~M, -1e9)
+        logits = model(X).masked_fill(~M, _MASKED_LOGIT)
         loss = loss_fn(logits, Y)
         loss.backward()
         opt.step()
         final_loss = float(loss.item())
 
     with torch.no_grad():
-        preds = model(X).masked_fill(~M, -1e9).argmax(dim=1)
+        preds = model(X).masked_fill(~M, _MASKED_LOGIT).argmax(dim=1)
         acc = float((preds == Y).float().mean().item())
     model.eval()
     return PretrainResult(
@@ -167,20 +191,21 @@ def pretrain_from_rule_selector(
 
 
 def pretrain_recurrent_ppo_bc(
-    model: Any,
-    dataset: tuple[np.ndarray, np.ndarray, np.ndarray],
+    model: RecurrentPPO,
+    dataset: BcDataset,
     *,
     epochs: int = 20,
     batch_size: int = 128,
     lr: float = 1e-3,
 ) -> float:
-    """Behavioral cloning pretraining directly on a RecurrentPPO policy's actor before RL fine-tuning."""
-    if _platform.system() == "Darwin" and hasattr(torch.backends, "mkldnn"):
-        torch.backends.mkldnn.enabled = False
+    _disable_macos_mkldnn()
     xs, ms, ys = dataset
     if len(xs) == 0:
         return 0.0
     policy = model.policy
+    if not isinstance(policy, RecurrentActorCriticPolicy):
+        msg = "Expected RecurrentActorCriticPolicy for recurrent BC pretraining"
+        raise TypeError(msg)
     policy.set_training_mode(True)
     X = torch.as_tensor(xs, dtype=torch.float32)
     M = torch.as_tensor(ms, dtype=torch.bool)
@@ -200,7 +225,7 @@ def pretrain_recurrent_ppo_bc(
             zeros = torch.zeros((n_lstm, b, h_dim), dtype=torch.float32)
             ep_starts = torch.ones((b,), dtype=torch.float32)
             dist, _ = policy.get_distribution(bx, (zeros, zeros.clone()), ep_starts)
-            logits = dist.distribution.logits.masked_fill(~bm, -1e9)
+            logits = _categorical_logits(dist).masked_fill(~bm, _MASKED_LOGIT)
             loss = loss_fn(logits, by)
             opt.zero_grad()
             loss.backward()
@@ -212,21 +237,16 @@ def pretrain_recurrent_ppo_bc(
         zeros = torch.zeros((n_lstm, n, h_dim), dtype=torch.float32)
         ep_starts = torch.ones((n,), dtype=torch.float32)
         dist, _ = policy.get_distribution(X, (zeros, zeros.clone()), ep_starts)
-        preds = dist.distribution.logits.masked_fill(~M, -1e9).argmax(dim=1)
+        preds = _categorical_logits(dist).masked_fill(~M, _MASKED_LOGIT).argmax(dim=1)
         return float((preds == Y).float().mean().item())
 
 
-class CvarRewardWrapper(gym.Wrapper[np.ndarray, int, np.ndarray, int]):
-    """Empirical CVaR_alpha tail-risk shaping wrapper (Rockafellar & Uryasev 2000).
-
-    Maintains a sliding buffer of step risk costs ``c`` from ``info["cvar_cost"]``, estimates
-    the ``(1 - alpha)`` VaR threshold ``nu``, and subtracts ``cvar_weight * max(0, c - nu) / alpha``
-    from the scalar reward to push the policy away from heavy-tail failure events.
-    """
-
+class CvarRewardWrapper(
+    gym.Wrapper[NDArray[np.float32], int | np.integer, NDArray[np.float32], int | np.integer]
+):
     def __init__(
         self,
-        env: gym.Env[np.ndarray, int],
+        env: gym.Env[NDArray[np.float32], int | np.integer],
         *,
         alpha: float = 0.1,
         cvar_weight: float = 0.5,
@@ -234,31 +254,36 @@ class CvarRewardWrapper(gym.Wrapper[np.ndarray, int, np.ndarray, int]):
     ) -> None:
         super().__init__(env)
         if not (0.0 < alpha <= 1.0):
-            raise ValueError(f"alpha must be in (0, 1], got {alpha}")
+            msg = f"alpha must be in (0, 1], got {alpha}"
+            raise ValueError(msg)
         self.alpha = alpha
         self.cvar_weight = cvar_weight
         self._costs: deque[float] = deque(maxlen=window)
         self.var_threshold: float = 0.0
 
-    def step(self, action: int) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
+    @override
+    def step(
+        self,
+        action: int | np.integer,
+    ) -> tuple[NDArray[np.float32], float, bool, bool, dict[str, object]]:
         obs, reward, terminated, truncated, info = self.env.step(action)
         cost = float(info.get("cvar_cost", 0.0))
         self._costs.append(cost)
-        if len(self._costs) >= 10:
+        if len(self._costs) >= _MIN_CVAR_SAMPLES:
             self.var_threshold = float(np.quantile(self._costs, 1.0 - self.alpha))
         else:
             self.var_threshold = 0.0
         tail_excess = max(0.0, cost - self.var_threshold)
         cvar_pen = self.cvar_weight * (tail_excess / self.alpha)
         shaped_reward = float(reward) - cvar_pen
-        info = dict(info)
-        info["var_threshold"] = self.var_threshold
-        info["cvar_penalty"] = cvar_pen
-        return obs, shaped_reward, terminated, truncated, info
+        out_info: dict[str, object] = dict(info)
+        out_info["var_threshold"] = self.var_threshold
+        out_info["cvar_penalty"] = cvar_pen
+        return obs, shaped_reward, terminated, truncated, out_info
 
 
 def train_cvar_ppo(
-    env: gym.Env[np.ndarray, int],
+    env: gym.Env[NDArray[np.float32], int | np.integer],
     *,
     total_timesteps: int = 2048,
     alpha: float = 0.1,
@@ -268,18 +293,14 @@ def train_cvar_ppo(
     batch_size: int = 64,
     seed: int = 0,
     verbose: int = 0,
-    bc_dataset: Optional[tuple[np.ndarray, np.ndarray, np.ndarray]] = None,
+    bc_dataset: BcDataset | None = None,
     bc_epochs: int = 20,
-) -> Any:
-    """Train a RecurrentPPO agent with optional supervised BC warm-start and CVaR tail-risk shaping."""
-    from sb3_contrib import RecurrentPPO
-
-    if _platform.system() == "Darwin" and hasattr(torch.backends, "mkldnn"):
-        # Work around PyTorch 2.16 macOS ARM64 oneDNN LSTM primitive error
-        torch.backends.mkldnn.enabled = False
-
+) -> RecurrentPPO:
+    _disable_macos_mkldnn()
     if cvar_weight > 0.0 and not isinstance(env, CvarRewardWrapper):
-        wrapped: gym.Env[np.ndarray, int] = CvarRewardWrapper(env, alpha=alpha, cvar_weight=cvar_weight)
+        wrapped: gym.Env[NDArray[np.float32], int | np.integer] = CvarRewardWrapper(
+            env, alpha=alpha, cvar_weight=cvar_weight
+        )
     else:
         wrapped = env
     model = RecurrentPPO(
@@ -287,7 +308,7 @@ def train_cvar_ppo(
         wrapped,
         learning_rate=learning_rate,
         n_steps=min(n_steps, total_timesteps),
-        batch_size=min(batch_size, min(n_steps, total_timesteps)),
+        batch_size=min(batch_size, n_steps, total_timesteps),
         gamma=0.99,
         gae_lambda=0.95,
         seed=seed,

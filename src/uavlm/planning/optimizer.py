@@ -1,16 +1,10 @@
-"""Constrained trajectory optimization candidate generator (M09) using CasADi + IPOPT.
-
-Refines a collision-free initial guess into a smooth, minimum-effort, envelope-feasible 3D
-trajectory that respects airspeed, bank/curvature, climb/descent, minimum safe altitude, and
-no-fly cylinder clearance constraints.
-"""
-from __future__ import annotations
-
 import itertools
 import math
-from typing import Optional
+from typing import Final
 
+import casadi as ca
 import numpy as np
+from numpy.typing import NDArray
 
 from uavlm.interfaces import (
     CandidateSet,
@@ -18,22 +12,20 @@ from uavlm.interfaces import (
     PlatformLimits,
     SubGoal,
     Trajectory,
+    Vec3,
     VehicleState,
     WorldMap,
 )
+from uavlm.planning.dubins3d import Dubins3DGenerator
 
-G = 9.81
-
-try:
-    import casadi as ca  # type: ignore[import-untyped]
-except ModuleNotFoundError:  # pragma: no cover - optional when casadi is not installed
-    ca = None
+G: Final[float] = 9.81
+_MIN_OPT_HORIZON_S: Final[float] = 3.0
+_MIN_TAIL_STEP_M: Final[float] = 1.0
+_MIN_TAIL_EXTRA_S: Final[float] = 1.0
 
 
 class CasadiTrajectoryOptimizer:
-    """CasADi/IPOPT constrained trajectory optimizer (``generator="opt"``)."""
-
-    source = "M09-opt"
+    source: Final[str] = "M09-opt"
 
     def __init__(
         self,
@@ -54,41 +46,51 @@ class CasadiTrajectoryOptimizer:
     def reset(self) -> None:
         self._ids = itertools.count(1)
 
-    def optimize_seed(
+    def _resample_seed(
         self,
         seed_traj: Trajectory,
-        state: VehicleState,
-        goal: SubGoal,
-        platform: PlatformLimits,
-        world: Optional[WorldMap] = None,
-        traj_id: Optional[str] = None,
-    ) -> Optional[Trajectory]:
-        """Solve a bounded-horizon fixed-wing NLP initialized from ``seed_traj``."""
-        if ca is None:
-            return None
-        tid = traj_id or f"opt-{goal.goal_id}-{next(self._ids)}"
-        N = self.N
-        t0 = state.time
+        psi0: float,
+    ) -> tuple[
+        float,
+        float,
+        NDArray[np.float64],
+        NDArray[np.float64],
+        NDArray[np.float64],
+        NDArray[np.float64],
+        NDArray[np.float64],
+    ]:
         seed_t = np.asarray(seed_traj.times, dtype=float)
         seed_p = np.asarray(seed_traj.positions_ned, dtype=float)
         seed_v = np.asarray(seed_traj.airspeeds_mps, dtype=float)
 
-        dur = min(self.horizon_s, max(3.0, float(seed_t[-1] - seed_t[0])))
-        dt = dur / N
-        t_grid = np.linspace(float(seed_t[0]), float(seed_t[0]) + dur, N + 1)
+        dur = min(self.horizon_s, max(_MIN_OPT_HORIZON_S, float(seed_t[-1] - seed_t[0])))
+        dt = dur / self.N
+        t_end = float(seed_t[0]) + dur
+        t_grid = np.linspace(float(seed_t[0]), t_end, self.N + 1)
         ref_n = np.interp(t_grid, seed_t, seed_p[:, 0])
         ref_e = np.interp(t_grid, seed_t, seed_p[:, 1])
         ref_alt = -np.interp(t_grid, seed_t, seed_p[:, 2])
         ref_v = np.interp(t_grid, seed_t, seed_v)
 
-        # Unwrapped reference heading for smooth warm-start
         dn = np.gradient(ref_n)
         de = np.gradient(ref_e)
         ref_psi = np.unwrap(np.arctan2(de, dn))
-        psi0 = state.heading_rad
-        # Align ref_psi[0] near psi0
         ref_psi += 2.0 * math.pi * round((psi0 - ref_psi[0]) / (2.0 * math.pi))
+        return dt, t_end, ref_n, ref_e, ref_alt, ref_v, ref_psi
 
+    def _build_problem(
+        self,
+        dt: float,
+        ref_n: NDArray[np.float64],
+        ref_e: NDArray[np.float64],
+        ref_alt: NDArray[np.float64],
+        ref_v: NDArray[np.float64],
+        ref_psi: NDArray[np.float64],
+        state: VehicleState,
+        platform: PlatformLimits,
+        world: WorldMap | None,
+    ) -> tuple[ca.Opti, ca.MX, ca.MX, ca.MX, ca.MX]:
+        N = self.N
         v_min = platform.v_min_mps + 1.5
         v_max = platform.v_max_mps - 1.5
         v_c = platform.v_cruise_mps
@@ -104,23 +106,19 @@ class CasadiTrajectoryOptimizer:
         h_var = opti.variable(N + 1)
         psi_var = opti.variable(N + 1)
         v_var = opti.variable(N + 1)
-
         phi_u = opti.variable(N)
         gam_u = opti.variable(N)
         acc_u = opti.variable(N)
 
-        # Initial conditions
         opti.subject_to(n_var[0] == state.position_ned[0])
         opti.subject_to(e_var[0] == state.position_ned[1])
         opti.subject_to(h_var[0] == max(state.altitude_m, min_alt))
-        opti.subject_to(psi_var[0] == psi0)
+        opti.subject_to(psi_var[0] == state.heading_rad)
         opti.subject_to(v_var[0] == max(v_min, min(v_max, state.airspeed_mps)))
 
-        # Kinematics (trapezoidal / RK2 midpoint) + envelope limits
-        cost = 0
+        cost = ca.MX(0.0)
         nfz = world.no_fly_objects() if world is not None else ()
         for k in range(N):
-            # Midpoint integration for accuracy
             vk = v_var[k]
             psik = psi_var[k]
             cg = ca.cos(gam_u[k])
@@ -134,34 +132,41 @@ class CasadiTrajectoryOptimizer:
             opti.subject_to(psi_var[k + 1] == psik + dt * dpsi)
             opti.subject_to(v_var[k + 1] == vk + dt * acc_u[k])
 
-            # Control & state bounds
             opti.subject_to(opti.bounded(-phi_max, phi_u[k], phi_max))
             opti.subject_to(opti.bounded(gamma_min, gam_u[k], gamma_max))
             opti.subject_to(opti.bounded(-2.5, acc_u[k], 2.5))
             opti.subject_to(opti.bounded(v_min, v_var[k + 1], v_max))
             opti.subject_to(h_var[k + 1] >= min_alt)
 
-            # No-fly hard quadratic clearance constraint
             for o in nfz:
                 on, oe = o.position_ned[0], o.position_ned[1]
                 r_req = o.radius_m + self.nofly_buffer_m
                 opti.subject_to((n_var[k + 1] - on) ** 2 + (e_var[k + 1] - oe) ** 2 >= r_req**2)
 
-            # Objective: stay close to seed corridor + smooth controls + energy proxy
-            cost += 1.0e-3 * ((n_var[k + 1] - ref_n[k + 1]) ** 2 + (e_var[k + 1] - ref_e[k + 1]) ** 2)
-            cost += 2.0e-2 * (h_var[k + 1] - ref_alt[k + 1]) ** 2
-            cost += 0.25 * (v_var[k + 1] - v_c) ** 2
-            cost += 8.0 * phi_u[k] ** 2 + 12.0 * gam_u[k] ** 2 + 0.5 * acc_u[k] ** 2
+            cost = (
+                cost
+                + 1.0e-3 * ((n_var[k + 1] - ref_n[k + 1]) ** 2 + (e_var[k + 1] - ref_e[k + 1]) ** 2)
+                + 2.0e-2 * (h_var[k + 1] - ref_alt[k + 1]) ** 2
+                + 0.25 * (v_var[k + 1] - v_c) ** 2
+                + 8.0 * phi_u[k] ** 2
+                + 12.0 * gam_u[k] ** 2
+                + 0.5 * acc_u[k] ** 2
+            )
             if k > 0:
-                cost += 20.0 * (phi_u[k] - phi_u[k - 1]) ** 2 + 15.0 * (gam_u[k] - gam_u[k - 1]) ** 2
+                cost = (
+                    cost
+                    + 20.0 * (phi_u[k] - phi_u[k - 1]) ** 2
+                    + 15.0 * (gam_u[k] - gam_u[k - 1]) ** 2
+                )
 
-        # Terminal attraction toward seed endpoint + smooth heading alignment for tail continuity
-        cost += 2.0e-2 * ((n_var[N] - ref_n[N]) ** 2 + (e_var[N] - ref_e[N]) ** 2)
-        cost += 5.0e-2 * (h_var[N] - ref_alt[N]) ** 2
-        cost += 40.0 * (1.0 - ca.cos(psi_var[N] - ref_psi[N]))
+        cost = (
+            cost
+            + 2.0e-2 * ((n_var[N] - ref_n[N]) ** 2 + (e_var[N] - ref_e[N]) ** 2)
+            + 5.0e-2 * (h_var[N] - ref_alt[N]) ** 2
+            + 40.0 * (1.0 - ca.cos(psi_var[N] - ref_psi[N]))
+        )
         opti.minimize(cost)
 
-        # Warm-start
         opti.set_initial(n_var, ref_n)
         opti.set_initial(e_var, ref_e)
         opti.set_initial(h_var, np.maximum(ref_alt, min_alt))
@@ -170,7 +175,24 @@ class CasadiTrajectoryOptimizer:
         opti.set_initial(phi_u, 0.0)
         opti.set_initial(gam_u, 0.0)
         opti.set_initial(acc_u, 0.0)
+        return opti, n_var, e_var, h_var, v_var
 
+    def _solve_nlp(
+        self,
+        opti: ca.Opti,
+        n_var: ca.MX,
+        e_var: ca.MX,
+        h_var: ca.MX,
+        v_var: ca.MX,
+    ) -> (
+        tuple[
+            NDArray[np.float64],
+            NDArray[np.float64],
+            NDArray[np.float64],
+            NDArray[np.float64],
+        ]
+        | None
+    ):
         opts = {
             "ipopt.print_level": 0,
             "print_time": 0,
@@ -188,32 +210,62 @@ class CasadiTrajectoryOptimizer:
             es = np.asarray(sol.value(e_var), dtype=float)
             hs = np.asarray(sol.value(h_var), dtype=float)
             vs = np.asarray(sol.value(v_var), dtype=float)
-        except Exception:
+        except (RuntimeError, ValueError):
             return None
 
-        if not (np.all(np.isfinite(ns)) and np.all(np.isfinite(es)) and np.all(np.isfinite(hs)) and np.all(np.isfinite(vs))):
+        if not (
+            np.all(np.isfinite(ns))
+            and np.all(np.isfinite(es))
+            and np.all(np.isfinite(hs))
+            and np.all(np.isfinite(vs))
+        ):
             return None
+        return ns, es, hs, vs
 
-        # Append remainder of seed_traj beyond horizon_s if seed is longer, keeping smooth continuity
-        positions = [(float(ns[i]), float(es[i]), float(-hs[i])) for i in range(N + 1)]
-        times = [float(t0 + i * dt) for i in range(N + 1)]
-        speeds = [float(vs[i]) for i in range(N + 1)]
+    def optimize_seed(
+        self,
+        seed_traj: Trajectory,
+        state: VehicleState,
+        goal: SubGoal,
+        platform: PlatformLimits,
+        world: WorldMap | None = None,
+        traj_id: str | None = None,
+    ) -> Trajectory | None:
+        tid = traj_id or f"opt-{goal.goal_id}-{next(self._ids)}"
+        dt, t_end, ref_n, ref_e, ref_alt, ref_v, ref_psi = self._resample_seed(
+            seed_traj, state.heading_rad
+        )
+        opti, n_var, e_var, h_var, v_var = self._build_problem(
+            dt, ref_n, ref_e, ref_alt, ref_v, ref_psi, state, platform, world
+        )
+        solved = self._solve_nlp(opti, n_var, e_var, h_var, v_var)
+        if solved is None:
+            return None
+        ns, es, hs, vs = solved
 
-        if seed_t[-1] > t_grid[-1] + 1.0:
-            tail_mask = seed_t > t_grid[-1] + 0.5
-            tail_p = seed_p[tail_mask]
-            tail_v = seed_v[tail_mask]
-            last_n, last_e, last_d = positions[-1]
+        positions: list[Vec3] = [
+            (float(ns[i]), float(es[i]), float(-hs[i])) for i in range(self.N + 1)
+        ]
+        times = [float(state.time + i * dt) for i in range(self.N + 1)]
+        speeds = [float(vs[i]) for i in range(self.N + 1)]
+        v_min = platform.v_min_mps + 1.5
+
+        if seed_traj.times[-1] > t_end + _MIN_TAIL_EXTRA_S:
+            last_n, last_e = positions[-1][0], positions[-1][1]
             t_cur = times[-1]
-            for tp, tv in zip(tail_p, tail_v):
-                dist = math.hypot(float(tp[0]) - last_n, float(tp[1]) - last_e)
-                if dist < 1.0:
+            for tt, tp, tv in zip(
+                seed_traj.times, seed_traj.positions_ned, seed_traj.airspeeds_mps, strict=True
+            ):
+                if tt <= t_end + 0.5:
                     continue
-                t_cur += dist / max(float(tv), v_min)
-                positions.append((float(tp[0]), float(tp[1]), float(tp[2])))
+                dist = math.hypot(tp[0] - last_n, tp[1] - last_e)
+                if dist < _MIN_TAIL_STEP_M:
+                    continue
+                t_cur += dist / max(tv, v_min)
+                positions.append(tp)
                 times.append(float(t_cur))
                 speeds.append(float(tv))
-                last_n, last_e, last_d = float(tp[0]), float(tp[1]), float(tp[2])
+                last_n, last_e = tp[0], tp[1]
 
         return Trajectory(
             traj_id=tid,
@@ -229,19 +281,29 @@ class CasadiTrajectoryOptimizer:
         state: VehicleState,
         goal: SubGoal,
         platform: PlatformLimits,
-        world: Optional[WorldMap] = None,
+        world: WorldMap | None = None,
     ) -> CandidateSet:
-        from uavlm.planning.dubins3d import Dubins3DGenerator
-
         seq = next(self._ids)
         seed_set = Dubins3DGenerator().generate(state, goal, platform, world)
         out: list[Trajectory] = []
         if seed_set.candidates:
-            opt = self.optimize_seed(seed_set.candidates[0], state, goal, platform, world, f"opt-{goal.goal_id}-{seq}")
+            opt = self.optimize_seed(
+                seed_set.candidates[0],
+                state,
+                goal,
+                platform,
+                world,
+                f"opt-{goal.goal_id}-{seq}",
+            )
             if opt is not None:
                 out.append(opt)
         return CandidateSet(
-            header=Header(msg_id=f"CS-{seq:06d}", source=self.source, stamp=state.time, parent_ids=(state.header.msg_id,)),
+            header=Header(
+                msg_id=f"CS-{seq:06d}",
+                source=self.source,
+                stamp=state.time,
+                parent_ids=(state.header.msg_id,),
+            ),
             goal_id=goal.goal_id,
             candidates=tuple(out),
         )
