@@ -173,7 +173,9 @@ class MapClaimGrounder:
                 ClaimStatus.SUPPORTED else 1.0 - c.confidence,
                 evidence_ids=(coverage.header.msg_id,) if coverage else (),
                 evidence_age_s=(now - coverage.capture_time) if coverage else state.age_s,
-                visible_fraction=vis, reason=f"fake grounder: {reason}"))
+                visible_fraction=vis, reason=f"fake grounder: {reason}",
+                subject=c.subject, relation=c.relation, region_center_ne=c.region_center_ne,
+                region_radius_m=c.region_radius_m, horizon_s=c.horizon_s))
         parents = (plan.header.msg_id, state.header.msg_id) + ((coverage.header.msg_id,) if coverage else ())
         return GroundingResult(header=Header(msg_id=f"GR-{next(self._ids):06d}", source=self.source, stamp=now,
                                              parent_ids=parents), claims=tuple(out))

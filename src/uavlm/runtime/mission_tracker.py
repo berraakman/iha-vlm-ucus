@@ -69,28 +69,43 @@ class MissionTracker:
         self._last_t: Optional[float] = None
 
     # ------------------------------------------------------------------ inputs
-    def update_plan(self, plan: SemanticPlan) -> None:
+    def update_plan(self, plan: SemanticPlan, now: Optional[float] = None) -> None:
         self.plan_id = plan.header.msg_id
-        new_order = [g.goal_id for g in plan.subgoals]
+        ev_t = plan.header.stamp if now is None else now
+        if self._last_t is not None and ev_t < self._last_t:
+            ev_t = self._last_t
+        new_order: list[str] = []
+        seen: set[str] = set()
         for g in plan.subgoals:
+            if g.goal_id in seen:
+                continue
+            seen.add(g.goal_id)
+            new_order.append(g.goal_id)
             if g.goal_id in self.goals:
                 gp = self.goals[g.goal_id]
-                gp.goal = g  # targets may be refined; progress stays
+                if gp.status not in (GoalStatus.COMPLETED, GoalStatus.TIMEOUT):
+                    gp.goal = g  # targets may be refined; progress stays
                 if gp.status == GoalStatus.SKIPPED and gp.note == REMOVED_NOTE:
                     # one plan without the goal (a model slip) must not cancel it for the whole flight
                     gp.status, gp.note, gp.finished_at = GoalStatus.PENDING, "", None
-                    self.events.append(TrackerEvent(self._last_t or 0.0, g.goal_id, gp.status, "back in plan"))
+                    self.events.append(TrackerEvent(ev_t, g.goal_id, gp.status, "back in plan"))
             else:
                 self.goals[g.goal_id] = GoalProgress(g)
-        # goals the planner dropped are kept only if already finished (for reporting)
-        dropped = [gid for gid in self.order if gid not in new_order]
+        # goals the planner dropped are kept in order only if already finished (for reporting)
+        dropped = [gid for gid in self.order if gid not in seen]
+        kept_finished: list[str] = []
         for gid in dropped:
             gp = self.goals[gid]
             if gp.status in (GoalStatus.PENDING, GoalStatus.ACTIVE):
                 gp.status = GoalStatus.SKIPPED
+                gp.finished_at = ev_t
                 gp.note = REMOVED_NOTE
-                self.events.append(TrackerEvent(self._last_t or 0.0, gid, gp.status, gp.note))
-        self.order = new_order + [gid for gid in dropped]
+                self.events.append(TrackerEvent(ev_t, gid, gp.status, gp.note))
+            elif gp.status in (GoalStatus.COMPLETED, GoalStatus.TIMEOUT) or (
+                gp.status == GoalStatus.SKIPPED and gp.note != REMOVED_NOTE
+            ):
+                kept_finished.append(gid)
+        self.order = new_order + kept_finished
 
     def apply_grounding(self, grounding: GroundingResult, now: float) -> None:
         for gid in self.order:

@@ -31,6 +31,7 @@ from uavlm.interfaces import (
     SubGoalKind,
     Trajectory,
     VehicleState,
+    WorldMap,
 )
 
 G = 9.81
@@ -54,7 +55,13 @@ class WaypointPathGenerator:
         self.min_alt = min_altitude_m
         self._ids = itertools.count(1)
 
-    def generate(self, state: VehicleState, goal: SubGoal, platform: PlatformLimits) -> CandidateSet:
+    def generate(
+        self,
+        state: VehicleState,
+        goal: SubGoal,
+        platform: PlatformLimits,
+        world: Optional[WorldMap] = None,
+    ) -> CandidateSet:
         n = next(self._ids)
         pts = self._path_ne(state, goal, platform)
         alt0 = state.altitude_m
@@ -105,6 +112,8 @@ class WaypointPathGenerator:
     def _line(self, out: list[tuple[float, float]], end: tuple[float, float]) -> None:
         sn, se = out[-1]
         d = math.hypot(end[0] - sn, end[1] - se)
+        if d < 1e-6:
+            return
         k = max(1, int(d / self.spacing))
         out.extend((sn + (end[0] - sn) * i / k, se + (end[1] - se) * i / k) for i in range(1, k + 1))
 
@@ -115,8 +124,15 @@ class PassThroughEvaluator:
     def __init__(self) -> None:
         self._ids = itertools.count(1)
 
-    def evaluate(self, candidates: CandidateSet, state: VehicleState, goal: SubGoal, grounding: GroundingResult,
-                 platform: PlatformLimits) -> EvaluationSet:
+    def evaluate(
+        self,
+        candidates: CandidateSet,
+        state: VehicleState,
+        goal: SubGoal,
+        grounding: GroundingResult,
+        platform: PlatformLimits,
+        world: Optional[WorldMap] = None,
+    ) -> EvaluationSet:
         evals = []
         for c in candidates.candidates:
             dur = c.times[-1] - c.times[0]
@@ -134,8 +150,16 @@ class FirstCandidateSelector:
     def __init__(self) -> None:
         self._ids = itertools.count(1)
 
-    def select(self, candidates: CandidateSet, evaluations: EvaluationSet, grounding: GroundingResult,
-               state: VehicleState) -> Selection:
+    def select(
+        self,
+        candidates: CandidateSet,
+        evaluations: EvaluationSet,
+        grounding: GroundingResult,
+        state: VehicleState,
+        goal: Optional[SubGoal] = None,
+        platform: Optional[PlatformLimits] = None,
+        world: Optional[WorldMap] = None,
+    ) -> Selection:
         feasible = [e for e in evaluations.evaluations if e.feasible]
         sel = feasible[0].traj_id if feasible else None
         return Selection(header=Header(msg_id=f"SE-{next(self._ids):06d}", source=self.source, stamp=state.time,
@@ -152,8 +176,14 @@ class AcceptAllSupervisor:
     def __init__(self) -> None:
         self._ids = itertools.count(1)
 
-    def refine_and_check(self, selection: Selection, candidates: CandidateSet, state: VehicleState,
-                         platform: PlatformLimits) -> Reference:
+    def refine_and_check(
+        self,
+        selection: Selection,
+        candidates: CandidateSet,
+        state: VehicleState,
+        platform: PlatformLimits,
+        world: Optional[WorldMap] = None,
+    ) -> Reference:
         n = next(self._ids)
         traj = next((c for c in candidates.candidates if c.traj_id == selection.selected_traj_id), None)
         hdr = Header(msg_id=f"RF-{n:06d}", source=self.source, stamp=state.time,
@@ -196,6 +226,14 @@ class L1PidController:
         self._last_t: Optional[float] = None
         self.last_cross_track_m = 0.0
 
+    def reset(self) -> None:
+        self._ref_id = None
+        self._idx = 0
+        self._i_alt = 0.0
+        self._i_v = 0.0
+        self._last_t = None
+        self.last_cross_track_m = 0.0
+
     def solve(self, reference: Reference, state: VehicleState, platform: PlatformLimits, now: float) -> ControlSequence:
         t0 = time.perf_counter()
         k = self.k
@@ -227,7 +265,8 @@ class L1PidController:
         self.last_cross_track_m = best_d
         target = _walk(pts, best, p, l1)
         eta = _wrap(math.atan2(target[1] - p[1], target[0] - p[0]) - math.atan2(vg_e, vg_n))
-        a_lat = 2.0 * vg * vg / l1 * math.sin(eta)
+        eta_sat = max(-math.pi / 2.0, min(math.pi / 2.0, eta))
+        a_lat = 2.0 * vg * vg / l1 * math.sin(eta_sat)
         bank_lim = k.bank_margin * platform.bank_max_rad
         roll = max(-bank_lim, min(bank_lim, math.atan(a_lat / G)))
 

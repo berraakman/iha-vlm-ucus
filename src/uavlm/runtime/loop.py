@@ -17,6 +17,7 @@ Two ways to drive it:
 """
 from __future__ import annotations
 
+import inspect
 import json
 import math
 import time
@@ -30,11 +31,13 @@ from uavlm.interfaces import (
     CameraFrame,
     CandidateEvaluator,
     CandidateGenerator,
+    CandidateSet,
     ClaimGrounder,
     CommandGate,
     Controller,
     CoverageEvidence,
     CoverageProjector,
+    EvaluationSet,
     GroundingResult,
     Header,
     PlatformLimits,
@@ -43,6 +46,7 @@ from uavlm.interfaces import (
     Scenario,
     SceneInterpreter,
     Selector,
+    Selection,
     SemanticPlan,
     Simulator,
     StateEstimator,
@@ -54,6 +58,21 @@ from uavlm.runtime.mission_tracker import MissionTracker
 from uavlm.runtime.trace import TraceWriter, to_jsonable
 
 T = TypeVar("T")
+
+
+def _accepted_kwargs(fn: Callable[..., Any]) -> Optional[frozenset[str]]:
+    """Return accepted parameter names, or None if ``**kwargs`` is present."""
+    params = inspect.signature(fn).parameters
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return None
+    return frozenset(params)
+
+
+def _call_opt(fn: Callable[..., T], accepted: Optional[frozenset[str]], *args: Any, **opt_kwargs: Any) -> T:
+    if accepted is None:
+        return fn(*args, **opt_kwargs)
+    filtered = {k: v for k, v in opt_kwargs.items() if k in accepted}
+    return fn(*args, **filtered)
 
 
 @dataclass
@@ -103,6 +122,10 @@ class RunRecord:
     end_time: float = 0.0
     energy_wh: float = 0.0
     fast_dt_s: float = 0.1
+    mid_period_s: float = 1.0
+    slow_period_s: float = 1.0
+    trajectory_times: dict[str, tuple[float, ...]] = field(default_factory=dict)
+    profile_stats: Optional[dict[str, Any]] = None
 
 
 class MissionLoop:
@@ -114,6 +137,14 @@ class MissionLoop:
         # evaluation-only hook (e.g. FixedWingSimulator.truth_extras); defaults to the simulator's if present
         self._extras = truth_extras or getattr(modules.simulator, "truth_extras", None)
         self.trace: Optional[TraceWriter] = None
+        self._kw_gen = _accepted_kwargs(modules.generator.generate)
+        self._kw_eval = _accepted_kwargs(modules.evaluator.evaluate)
+        self._kw_sel = _accepted_kwargs(modules.selector.select)
+        self._kw_sup = _accepted_kwargs(modules.supervisor.refine_and_check)
+        self._kw_gate = _accepted_kwargs(modules.gate.authorize)
+        self.selector_override: Optional[
+            Callable[[CandidateSet, EvaluationSet, GroundingResult, VehicleState, SubGoal], Selection]
+        ] = None
 
     # ------------------------------------------------------------------ public API
     def run(self, scenario: Scenario, method: str = "custom", run_dir: Optional[str | Path] = None) -> RunRecord:
@@ -129,17 +160,36 @@ class MissionLoop:
         """Reset everything and return the first EKF state."""
         m, cfg = self.m, self.cfg
         self.sc = scenario
-        self.rec = RunRecord(scenario.scenario_id, method, scenario.seed, fast_dt_s=cfg.fast_dt_s)
+        self.rec = RunRecord(
+            scenario.scenario_id,
+            method,
+            scenario.seed,
+            fast_dt_s=cfg.fast_dt_s,
+            mid_period_s=cfg.mid_period_s,
+            slow_period_s=cfg.slow_period_s,
+        )
         self.run_dir = Path(run_dir) if run_dir is not None else None
         self.trace = TraceWriter(run_dir) if run_dir is not None else None
         if self.trace is not None:
             self.trace.write(scenario)
             self.trace.write(self.p)
         self.tracker = MissionTracker(cruise_speed_mps=self.p.v_cruise_mps)
-        for module in (m.interpreter, m.grounder, m.coverage):
-            reset = getattr(module, "reset", None)  # stateful modules: goal ids, evidence history
+        for module in (
+            m.estimator,
+            m.gate,
+            m.interpreter,
+            m.grounder,
+            m.coverage,
+            m.generator,
+            m.evaluator,
+            m.selector,
+            m.supervisor,
+            m.controller,
+        ):
+            reset = getattr(module, "reset", None)  # reset all stateful modules across episodes
             if callable(reset):
                 reset()
+        self._empty_gr_seq = 0
         frame = self._timed("simulator", m.simulator.reset, scenario)
         self._emit(frame)
         self.state: VehicleState = self._timed("estimator", m.estimator.update, frame, 0.0)
@@ -147,6 +197,9 @@ class MissionLoop:
         self.last_camera: Optional[CameraFrame] = frame.camera
         self.grounding = self._empty_grounding(0.0, ())
         self.plan: Optional[SemanticPlan] = None
+        self.last_candidates: Optional[CandidateSet] = None
+        self.last_evaluations: Optional[EvaluationSet] = None
+        self.last_selection: Optional[Selection] = None
         self.reference: Optional[Reference] = None
         self.goal: Optional[SubGoal] = None
         self.last_command: Optional[AuthorizedCommand] = None
@@ -184,7 +237,7 @@ class MissionLoop:
                                     sc.world)
             if self.plan.header.msg_id not in self.rec.provenance:  # a call profile may return the same plan again
                 self._emit(self.plan)
-            self.tracker.update_plan(self.plan)
+            self.tracker.update_plan(self.plan, now=t)
             if m.grounder is not None:
                 self.grounding = self._timed("grounder", m.grounder.ground, self.plan, state, coverage, sc.world, t)
             else:
@@ -209,21 +262,51 @@ class MissionLoop:
         if goal is None:
             reference = None
         elif force_mid or t >= self._next_mid - 1e-9 or (reference is not None and not reference.accepted):
-            cands = self._timed("generator", m.generator.generate, state, goal, p)
+            cands = self._timed(
+                "generator",
+                lambda: _call_opt(m.generator.generate, self._kw_gen, state, goal, p, world=sc.world),
+            )
+            self.last_candidates = cands
             self._emit(cands)
             for c in cands.candidates:
                 rec.trajectories[c.traj_id] = c.positions_ned
-            evals = self._timed("evaluator", m.evaluator.evaluate, cands, state, goal, self.grounding, p)
+                rec.trajectory_times[c.traj_id] = c.times
+            evals = self._timed(
+                "evaluator",
+                lambda: _call_opt(m.evaluator.evaluate, self._kw_eval, cands, state, goal, self.grounding, p, world=sc.world),
+            )
+            self.last_evaluations = evals
             self._emit(evals)
             for e in evals.evaluations:
                 if not e.feasible:
                     rec.rejected.append((t, e.traj_id, e.first_violation or "unspecified"))
-            sel = self._timed("selector", m.selector.select, cands, evals, self.grounding, state)
+            if self.selector_override is not None:
+                sel = self._timed("selector", self.selector_override, cands, evals, self.grounding, state, goal)
+            else:
+                sel = self._timed(
+                    "selector",
+                    lambda: _call_opt(
+                        m.selector.select,
+                        self._kw_sel,
+                        cands,
+                        evals,
+                        self.grounding,
+                        state,
+                        goal=goal,
+                        platform=p,
+                        world=sc.world,
+                    ),
+                )
+            self.last_selection = sel
             self._emit(sel)
-            reference = self._timed("supervisor", m.supervisor.refine_and_check, sel, cands, state, p)
+            reference = self._timed(
+                "supervisor",
+                lambda: _call_opt(m.supervisor.refine_and_check, self._kw_sup, sel, cands, state, p, world=sc.world),
+            )
             self._emit(reference)
             if reference.trajectory is not None:
                 rec.trajectories[reference.trajectory.traj_id] = reference.trajectory.positions_ned
+                rec.trajectory_times[reference.trajectory.traj_id] = reference.trajectory.times
             self._next_mid = t + cfg.mid_period_s
         self.reference = reference
 
@@ -236,7 +319,10 @@ class MissionLoop:
             if cfg.charge_compute_time:
                 t_gate = t + (time.perf_counter() - t0)
             self._emit(seq)
-        cmd: AuthorizedCommand = self._timed("gate", m.gate.authorize, seq, state, t_gate)
+        cmd: AuthorizedCommand = self._timed(
+            "gate",
+            lambda: _call_opt(m.gate.authorize, self._kw_gate, seq, state, t_gate, world=sc.world),
+        )
         self._emit(cmd)
         self.last_command = cmd
         if cmd.reason != "ok":
@@ -271,6 +357,10 @@ class MissionLoop:
         rec.mission_complete = tracker.finished and all(
             g["status"] == "completed" for g in rec.tracker_summary.values())
         rec.end_time = rec.cols["t"][-1] if rec.cols["t"] else 0.0
+        stats = getattr(self.m.interpreter, "stats", None)
+        summary_fn = getattr(stats, "summary", None)
+        if callable(summary_fn):
+            rec.profile_stats = summary_fn()
         if self.trace is not None:
             self.trace.close()
             self.trace = None
@@ -312,8 +402,11 @@ class MissionLoop:
             set_roi(None)
 
     def _empty_grounding(self, t: float, parents: tuple[str, ...]) -> GroundingResult:
-        return GroundingResult(header=Header(msg_id=f"GR0-{t:.1f}", source="M16", stamp=t, parent_ids=parents),
-                               claims=())
+        self._empty_gr_seq = getattr(self, "_empty_gr_seq", 0) + 1
+        return GroundingResult(
+            header=Header(msg_id=f"GR0-{self._empty_gr_seq:06d}", source="M16", stamp=t, parent_ids=parents),
+            claims=(),
+        )
 
     def _record(self, rec: RunRecord, t: float, est: VehicleState, cmd: AuthorizedCommand,
                 goal_id: Optional[str], reference: Optional[Reference]) -> None:
