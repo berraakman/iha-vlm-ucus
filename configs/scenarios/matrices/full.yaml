@@ -1,0 +1,18 @@
+# Planın Bölüm 6'daki deney matrisi. Her koşulda tek faktör değişir (design: one_factor),
+# aynı senaryo ve aynı seed'ler kullanılır. Yeni yöntemler (B1, B2, B3, OURS) kayıt
+# olunca (uavlm.eval.methods.register_method) methods listesine eklenir.
+# VLM hatası (bilerek yanlış iddia) Berra'nın enjeksiyonu gelince eklenir: bilinmeyen faktörler
+# yöntemin `condition` parametresine iletilir (uavlm.eval.methods.build_method).
+name: full
+scenarios: [depo_gozlem.yaml, alan_tarama.yaml, waypoints_manual.yaml]
+methods: [B0]
+seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+design: one_factor
+nominal: {wind_mps: 0, wind_from_deg: 270, gust_std_mps: 0, sensor_delay_s: 0, mass_scale: 1.0, drag_scale: 1.0}
+factors:
+  wind_mps: [5, 10]            # 0 / 5 / 10 m/s
+  gust_std_mps: [2.0]          # hamle
+  sensor_delay_s: [0.1, 0.3]   # 0 / 100 / 300 ms
+  mass_scale: [0.8, 1.2]       # kütle ±%20
+  drag_scale: [0.7, 1.3]       # sürükleme ±%30
+  cloud_cover: [0.5]           # bulut: kamera görüntüsünün ~yarısı kapalı (S2; B0 kamerayı kullanmaz)

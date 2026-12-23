@@ -1,0 +1,21 @@
+# Aşama 1 bitti ölçütü: uçak elle verilen noktalardan sınır ihlali olmadan geçiyor.
+# Noktalar haritada "waypoint" nesnesi olarak verilir; görev metni sırayı belirler.
+scenario_id: waypoints_manual
+mission:
+  mission_id: m-wp-01
+  text: "wp1 noktasına git, sonra wp2 noktasına git, sonra wp3 noktasına git, sonra wp4 noktasına git, sonra iniş bölgesine dön."
+  issued_at: 0.0
+world:
+  map_id: waypoints-v1
+  objects:
+    - {object_id: home, name: "iniş bölgesi", kind: home,     position_ned: [0, 0, 0],      radius_m: 22}
+    - {object_id: wp1,  name: wp1,            kind: waypoint, position_ned: [500, 0, -100],   radius_m: 8}
+    - {object_id: wp2,  name: wp2,            kind: waypoint, position_ned: [500, 500, -120], radius_m: 8}
+    - {object_id: wp3,  name: wp3,            kind: waypoint, position_ned: [0, 600, -100],   radius_m: 8}
+    - {object_id: wp4,  name: wp4,            kind: waypoint, position_ned: [-300, 200, -90], radius_m: 8}
+initial:
+  position_ned: [-100, 0, -100]
+  heading_deg: 0
+  airspeed_mps: 25
+duration_s: 300
+seed: 0

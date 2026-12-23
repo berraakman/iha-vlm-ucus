@@ -1,0 +1,19 @@
+# Görev tipi: alan tarama + nokta gözlem (deney koşullarındaki "alan tarama").
+scenario_id: alan_tarama
+mission:
+  mission_id: m-tara-01
+  text: "Tarla bölgesini tara, sonra mavi çatılı ambarı gözlemle ve iniş bölgesine dön."
+  issued_at: 0.0
+world:
+  map_id: survey-v1
+  objects:
+    - {object_id: home,  name: "iniş bölgesi", kind: home,      position_ned: [0, 0, 0],       radius_m: 22}
+    - {object_id: field, name: tarla,          kind: field,     position_ned: [700, -300, 0],  radius_m: 150}
+    - {object_id: barn,  name: ambar,          kind: warehouse, position_ned: [400, 450, 0],   radius_m: 20, tags: [blue_roof]}
+    - {object_id: mast,  name: anten,          kind: tower,     position_ned: [350, 50, 0],    radius_m: 60, tags: [no_fly]}
+initial:
+  position_ned: [-150, 0, -100]
+  heading_deg: 20
+  airspeed_mps: 25
+duration_s: 360
+seed: 0

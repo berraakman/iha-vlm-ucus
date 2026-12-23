@@ -1,0 +1,41 @@
+# Platform (uçak) tanımı: uçuş zarfı, kütle, enerji modeli ve simülatör ayarları.
+# Sahibi: Dilara. PlatformLimits buradan yüklenir: uavlm.sim.config.load_platform()
+# Açılar YAML'da derece (_deg), kodda radyan. Değerler Aerosonde sınıfı 6DOF modelle uyumlu.
+name: aerosonde-class
+mass_kg: 11.0
+
+envelope:
+  v_min_mps: 18.0          # tutunma ~16 m/s, 2 m/s pay
+  v_max_mps: 35.0
+  v_cruise_mps: 25.0
+  bank_max_deg: 35.0       # R_min(25 m/s) = 25^2 / (9.81 * tan 35) ≈ 91 m
+  climb_angle_max_deg: 12.0
+  descent_angle_max_deg: 10.0
+  min_safe_altitude_m: 30.0
+
+energy:
+  battery_wh: 600.0
+  cruise_power_w: 285.0    # modelin 25 m/s düz uçuş tüketimi (trim)
+  motor_max_power_w: 1200.0 # P = avionics + throttle * P_max; T = eta * P / Va
+  prop_efficiency: 0.6
+  avionics_power_w: 15.0
+
+sim:
+  integration_dt_s: 0.02   # RK4
+  sensor_period_s: 0.1     # IMU/GNSS/airspeed/AHRS
+  camera_period_s: 1.0
+  gust_time_constant_s: 3.0
+  nominal_trim_throttle: 0.22
+  nominal_trim_pitch_deg: 3.0
+  camera:                  # 2 eksen dengeli gimbal: normalde dik aşağı, gözlem hedefinde hedefe kilitli (ROI)
+    gimbal_max_tilt_deg: 60.0
+    width: 160
+    height: 120
+    hfov_deg: 70.0
+  noise:
+    gnss_pos_std_m: [1.5, 1.5, 3.0]
+    airspeed_std_mps: 0.4
+    attitude_std_deg: [0.6, 0.6, 1.7]
+    accel_std_mps2: 0.15
+    gyro_std_radps: 0.005
+  aero_overrides: {}       # ör. {c_d_p: 0.03}
