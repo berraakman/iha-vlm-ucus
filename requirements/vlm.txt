@@ -1,10 +1,7 @@
-# Berra Akman: VLM (Qwen 3.5, frozen), coverage, claim grounding, XAI
+# Berra Akman: VLM (frozen, served by Ollama), coverage, claim grounding, XAI
+# Works on macOS, Windows and Linux. Install Ollama separately: https://ollama.com/download
 -r base.txt
 ollama>=0.6  # local backend (Ollama server must be installed and running)
-torch>=2.4
-transformers>=5.0  # Qwen 3.5 needs a recent release; check the model card
-accelerate>=1.0
 pillow>=10.0
 pydantic>=2.6  # JSON schema validation of VLM output
-qwen-vl-utils>=0.0.14
-vllm>=0.10; sys_platform == "linux"  # fast serving, Linux + CUDA only; elsewhere use transformers
+# Optional Hugging Face / vLLM backends (not used by the current code): requirements/vlm-hf.txt

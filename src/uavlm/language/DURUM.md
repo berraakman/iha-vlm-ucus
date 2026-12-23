@@ -16,7 +16,7 @@ sonra repo kökündeki kural dosyasını, `docs/roles/berra.md`, `docs/ARCHITECT
 - Sadece kendi alanındaki dosyalara dokun (kural dosyasındaki tablo). Ortak dosya değişikliği `interface/<konu>` branch'inde.
 - **Gizlilik:** Mimari, hocanın yayımlanmamış tez çalışmasına (τDRIVE) dayanıyor. Hocanın PDF'i, fotoğrafı, plan PDF'i ve
   rapor PDF'leri asla commit edilmez, dış servislere gönderilmez. Repo private.
-- `data/` gitignored: bench sonuçları ve demo sayfası repoda yok, sunucuda yeniden üretilir.
+- `data/` gitignored: bench sonuçları ve demo sayfası repoda yok, çalıştırılan makinede yeniden üretilir.
 
 ## 1. Proje (kısa)
 
@@ -246,7 +246,13 @@ Berra bu planın bağımsız bir gözle değerlendirilmesini istiyor. **Kod yazm
 5. Berra **"go"** demeden kod yazma, dosya oluşturma, commit veya push yapma. "go" sonrası her adım için
    **Ne değişti / Neden / Doğrulama** ile raporla.
 
-## 7. Sunucuda çalıştırma (24 GB VRAM, Linux + CUDA)
+## 7. Çalıştırma
+
+Kendi bilgisayarında (macOS / Windows, sunucu gerekmez): repo kökündeki `README.md` → "Kendi bilgisayarında çalıştırma".
+Ollama yerelde çalışır; `OLLAMA_HOST` boşsa `localhost:11434` kullanılır. Hugging Face / vLLM paketleri isteğe bağlı:
+`requirements/vlm-hf.txt`.
+
+### Uzak GPU sunucusunda (isteğe bağlı, Linux + CUDA)
 
 ```bash
 git clone <repo> && cd iha-vlm-ucus && git checkout main

@@ -27,5 +27,21 @@ git checkout feature/<kendi-branch'in>
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements/<planning|vlm|sim|all>.txt   # rolüne göre
 ```
+### Kendi bilgisayarında çalıştırma (macOS / Windows, sunucu gerekmez)
+1. Python 3.10+ ve [Ollama](https://ollama.com/download) kur, sonra modeli indir: `ollama pull gemma4:12b`
+   (12B için ~10 GB boş bellek gerekir; daha az bellekte `gemma4:e4b`).
+2. Sanal ortam ve paketler:
+   - macOS / Linux: `python3 -m venv .venv && source .venv/bin/activate`
+   - Windows (PowerShell): `py -m venv .venv` ve `.venv\Scripts\Activate.ps1`
+   - Sonra: `python -m pip install --upgrade pip` ve `pip install -r requirements/vlm.txt -r requirements/sim.txt`
+3. Dene:
+   ```bash
+   pytest -q tests/vlm_grounding_xai tests/sim_estimation_eval          # model gerektirmez
+   python scripts/run_mission.py --scenario configs/scenarios/depo_gozlem.yaml --method VLM-P1
+   python scripts/view.py                                               # http://127.0.0.1:8765
+   ```
+Model bilgisayardaki Ollama'dan çalışır (`localhost:11434`). Başka bir makinedeki Ollama'yı kullanmak için
+`OLLAMA_HOST` (Windows: `$env:OLLAMA_HOST="http://<adres>:11434"`), farklı model için `UAVLM_MODEL` ayarla.
+
 Claude ile çalışıyorsan: Claude'u repo klasöründe aç, plan PDF'ini ver ve
 "CLAUDE.md ve rol dokümanımı oku, Aşama 0'dan başlayalım" de.

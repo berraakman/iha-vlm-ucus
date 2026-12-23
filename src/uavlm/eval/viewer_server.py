@@ -23,6 +23,11 @@ from uavlm.sim.config import REPO_ROOT
 STATIC = Path(__file__).with_name("viewer")
 SCENARIO_DIR = REPO_ROOT / "configs" / "scenarios"
 _RUN_LOCK = threading.Lock()
+# Fixed types: on Windows mimetypes reads the registry, which can map .js to text/plain and break the page.
+_CTYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+           ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
+           ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml",
+           ".jsonl": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8", ".csv": "text/plain; charset=utf-8"}
 
 # name -> (min, max) for the "Yeni uçuş" form
 _RANGES: dict[str, tuple[float, float]] = {
@@ -138,13 +143,12 @@ def make_handler(runs_root: Path) -> type[BaseHTTPRequestHandler]:
             self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
         def _file(self, base: Path, rel: str) -> None:
-            target = (base / rel).resolve()
-            if base not in target.parents or not target.is_file():
+            root = base.resolve()
+            target = (root / rel).resolve()
+            if root not in target.parents or not target.is_file():
                 self._send(HTTPStatus.NOT_FOUND, b"not found", "text/plain")
                 return
-            ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-            if target.suffix in (".jsonl", ".md", ".csv"):
-                ctype = "text/plain; charset=utf-8"
+            ctype = _CTYPES.get(target.suffix.lower()) or mimetypes.guess_type(target.name)[0] or "application/octet-stream"
             self._send(200, target.read_bytes(), ctype)
 
         def do_GET(self) -> None:  # noqa: N802

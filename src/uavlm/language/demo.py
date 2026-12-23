@@ -12,7 +12,7 @@ import argparse
 import base64
 import html
 import io
-import subprocess
+import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -89,7 +89,7 @@ def main(argv: Optional[list[str]] = None) -> None:
                     f'<h2>Model yükleniyor ve ilk kareye bakıyor…</h2><p>{html.escape(args.model)} · sayfa kendini yeniliyor</p></body></html>',
                     encoding="utf-8")
     if not args.no_open:
-        subprocess.run(["open", str(path)], check=False)
+        webbrowser.open(path.resolve().as_uri())  # works on macOS, Windows and Linux
     for i, f in enumerate(FLIGHT):
         view = render_view(world, make_state(f.north, f.east, f.heading_deg), cloud=f.cloud, seed=i, frame_id=f"cam-demo-{i + 1}")
         interp.mark_completed_steps(f.completed)
