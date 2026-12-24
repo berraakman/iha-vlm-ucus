@@ -4,7 +4,7 @@ import sys
 
 from PIL import Image
 
-from uavlm.language.backends import OllamaBackend
+from uavlm.language.backends import DEFAULT_MODEL, OllamaBackend
 from uavlm.language.interpreter import InterpreterConfig, VlmSceneInterpreter
 from uavlm.language.prompt import build_prompt
 from uavlm.perception.synthetic import DEFAULT_MISSION, SCENES, demo_world, scene
@@ -27,7 +27,7 @@ def iou(a: Box, b: Box) -> float:
 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description="Single VLM smoke call on a synthetic scene")
-    ap.add_argument("--model", default="gemma4:12b-it-q4_K_M")
+    ap.add_argument("--model", default=DEFAULT_MODEL)
     ap.add_argument("--scene", default="approach", choices=sorted(SCENES))
     ap.add_argument("--save", help="save the input image here")
     ap.add_argument("--think", action="store_true", help="enable the model's thinking mode")

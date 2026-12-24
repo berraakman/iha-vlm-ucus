@@ -70,10 +70,23 @@ STALE değerleri ölçüm değil varsayım.
 
 Gerçek 12B ile uçuş (`depo_gozlem`, birer koşu): P1 ve P3 görevi 102 s'de bitirdi; 15'e karşı 5 model çağrısı; bayat iddia %43'e karşı %73.
 
-**Testler:** `tests/vlm_grounding_xai` 130, `tests/sim_estimation_eval` 31; model gerektirmez.
+**24 Aralık güncellemesi (Recep'in planlama kodu `main`'e girdikten sonra)**
+- Yeni yöntemler: `VLM-P1-OURS`, `VLM-P3-OURS` = VLM + Recep'in planlayıcısı ve NMPC'si (`OURS-nmpc`).
+- Görev metni: "gidip", "kontrol edip", "varıp" tanınır; "araç" adı artık "arazi" ile karışmaz.
+- Modelin `survey` adımı `observe` sayılır, böylece yasak bölge ve hedef kontrollerinden geçer. Yani "tara" şimdilik
+  4 s'lik gözlemdir; anahtar kelimeli yorumlayıcı aynı görevde 30 s tarar. **Karar bekliyor (Berra).**
+- Model adı tek yerde: `backends.DEFAULT_MODEL` (`gemma4:12b`, `UAVLM_MODEL` ile değişir). Varsayılan yerel Ollama;
+  uzak makine için yalnız `OLLAMA_HOST`, kod değişmez.
+- 104 sahne, v7: plan 103, aşama 88/103, yanlış harita 21/36. Eğik kamera: depo 13/16 karede görüldü (v5: 4/16).
+- Gerçek 12B ile 6 uçuş (iki senaryo, B0 ve OURS, P1 ve P3; birer koşu): hepsi tamamlandı, yasak bölge 0 s. Uçuşlar son üç
+  küçük düzeltmeden (mesafe sırası, eski kare, ad eşleme) önce yapıldı.
+- Ekran kartsız bilgisayarda e4b'nin tek cevabı 116 s sürdü (zaman aşımı 120 s, profil sınırı 20 s): orada VLM'li uçuş
+  sonuç vermez, yalnız `smoke` ve testler anlamlıdır.
+
+**Testler:** `uv run pytest`: VLM 141, simülasyon 31, planlama 16; model gerektirmez.
 
 **Açık kalanlar**
-1. B0 planlayıcısı yasak bölgeden kaçınmıyor (gerçek uçuşlarda 2,8 s ihlal); Recep'in planlayıcısı bekleniyor.
+1. (Kapandı) Yasak bölge ihlali: güncel B0 ve OURS ile gerçek uçuşlarda 0 s.
 2. Model depoya bakarken aşamayı `observe` yazmıyor (eğik kamerada 0/16); görev takibi buna bağlı değil.
 3. Yanlış harita 16/36 sahnede fark edilmiyor; yol üstündeki haritasız bina 0/4.
 4. İddialarda ufuk (`horizon_s`) hep 0; `GroundedClaim` konum taşımıyor (arayüz değişikliği gerekir).

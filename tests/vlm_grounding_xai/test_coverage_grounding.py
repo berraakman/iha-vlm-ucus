@@ -244,3 +244,18 @@ def test_empty_footprint_is_not_an_error() -> None:
     )
     grounded = EvidenceClaimGrounder().ground(plan(claim("occluded", None)), state, cov, W, 0.0)
     assert grounded.claims[0].status is S.CONTRADICTED
+
+
+@pytest.mark.parametrize(
+    ("centre", "radius", "expected"),
+    [((math.nan, 0.0), 18.0, S.CONTRADICTED), ((800.0, 280.0), 200.0, S.SUPPORTED)],
+)
+def test_distance_edge_cases(
+    centre: tuple[float, float], radius: float, expected: ClaimStatus
+) -> None:
+    depot = W.find("depot")
+    assert depot is not None
+    world = replace(W, objects=(replace(depot, radius_m=radius),))
+    state = make_state(*DEPOT, 0.0)
+    result = EvidenceClaimGrounder().ground(plan(claim(centre=centre)), state, None, world, 1.0)
+    assert result.claims[0].status is expected

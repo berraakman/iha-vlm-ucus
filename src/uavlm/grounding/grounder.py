@@ -144,13 +144,14 @@ class EvidenceClaimGrounder:
         if obj is None:
             return self._unmapped(claim, claim.region_center_ne, seen)
         dist = math.dist(claim.region_center_ne, obj.position_ned[:2])
-        if dist > self.config.far_m:
+        # "not <=" also rejects a NaN distance; the gate goes first because it can exceed far_m.
+        if not dist <= map_gate_m(obj):
+            if dist <= self.config.far_m:
+                return ClaimStatus.CONFLICT, f"haritadaki yerinden {dist:.0f} m uzakta görüldü"
             return (
                 ClaimStatus.CONTRADICTED,
                 f"haritadaki yerinden {dist:.0f} m uzakta; bu nesne olamaz",
             )
-        if dist > map_gate_m(obj):
-            return ClaimStatus.CONFLICT, f"haritadaki yerinden {dist:.0f} m uzakta görüldü"
         if (
             claim.relation == "visible"
             and cov is not None

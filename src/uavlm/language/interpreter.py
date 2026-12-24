@@ -227,7 +227,7 @@ class VlmSceneInterpreter:
         mission_text: str,
         record: CallRecord,
     ) -> VlmOutput:
-        output = parse_vlm_output(text)
+        output = self._survey_as_observe(parse_vlm_output(text))
         output, record.dropped_steps, record.removed_notes = self._drop_unplannable(
             output, world, mission_text
         )
@@ -345,6 +345,16 @@ class VlmSceneInterpreter:
     @staticmethod
     def _resolve(world: WorldMap, ref: str) -> WorldObject | None:
         return world.find(ref)
+
+    @staticmethod
+    def _survey_as_observe(output: VlmOutput) -> VlmOutput:
+        # The schema accepts "survey" but no prompt offers it. As "observe" it passes through the
+        # same target, no-fly and order checks as every other step.
+        steps = [
+            g.model_copy(update={"kind": "observe"}) if g.kind == "survey" else g
+            for g in output.subgoals
+        ]
+        return output.model_copy(update={"subgoals": steps})
 
     def _check_ids(self, output: VlmOutput, world: WorldMap) -> None:
         bad = [g.target for g in output.subgoals if self._resolve(world, g.target) is None]

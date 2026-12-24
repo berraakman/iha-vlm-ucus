@@ -7,12 +7,12 @@ from numpy.typing import NDArray
 
 from uavlm.eval.methods import default_modules
 from uavlm.grounding.grounder import EvidenceClaimGrounder
-from uavlm.interfaces import MissionCommand, SceneInterpreter, SemanticPlan
+from uavlm.interfaces import CameraFrame, MissionCommand, SceneInterpreter, SemanticPlan
 from uavlm.language.backends import VlmReply
 from uavlm.language.interpreter import VlmSceneInterpreter
 from uavlm.language.profiles import Profile, ProfileConfig, ProfiledInterpreter
 from uavlm.perception.coverage import GroundCoverageProjector
-from uavlm.perception.synthetic import DEFAULT_MISSION, demo_world, make_state
+from uavlm.perception.synthetic import DEFAULT_MISSION, default_intrinsics, demo_world, make_state
 from uavlm.runtime.loop import MissionLoop, RunRecord
 from uavlm.sim.config import load_platform, load_scenario, load_sim_config
 from uavlm.xai.trace import DecisionTrace
@@ -156,3 +156,14 @@ def test_trace_leads_from_a_command_back_to_the_camera(tmp_path: Path) -> None:
     plan_id = chain["SemanticPlan"][0]
     assert trace.missing_parents(plan_id) == []
     assert any(line.startswith("Plan ") for line in trace.explain(commands[-1]))
+
+
+def test_old_camera_frame_does_not_start_a_call_on_every_tick() -> None:
+    p, m = make("P1", latency_s=5.0)
+    camera = CameraFrame(
+        "old", 0.0, None, (0.0, 0.0, -100.0), (0.0, 0.0, 0.0), default_intrinsics()
+    )
+    for t in range(25, 35):
+        state = make_state(0.0, 0.0, 0.0, t=float(t))
+        p.interpret(DEFAULT_MISSION, camera, state, demo_world())
+    assert m.calls == 2

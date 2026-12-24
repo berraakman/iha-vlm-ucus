@@ -16,7 +16,7 @@ import numpy as np
 
 from uavlm.grounding.grounder import EvidenceClaimGrounder
 from uavlm.interfaces import MissionCommand, SemanticPlan, VehicleState, WorldMap, WorldObject
-from uavlm.language.backends import OllamaBackend
+from uavlm.language.backends import DEFAULT_MODEL, OllamaBackend
 from uavlm.language.interpreter import CallRecord, InterpreterConfig, VlmSceneInterpreter
 from uavlm.language.schema import UNKNOWN_OBJECT
 from uavlm.language.smoke import iou
@@ -715,7 +715,7 @@ def fmt(v: object) -> str:
 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description="Deterministic synthetic VLM benchmark")
-    ap.add_argument("--models", nargs="+", required=True)
+    ap.add_argument("--models", nargs="+", default=[DEFAULT_MODEL])
     ap.add_argument("--out", default=f"data/bench/run-{time.strftime('%Y%m%d-%H%M%S')}")
     ap.add_argument(
         "--prompt",

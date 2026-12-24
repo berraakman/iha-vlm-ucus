@@ -5,12 +5,16 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from uavlm.interfaces import MissionCommand, SemanticPlan
+from uavlm.eval.methods import build_method, try_register_team_methods
+from uavlm.grounding.grounder import EvidenceClaimGrounder
+from uavlm.interfaces import MissionCommand, SemanticPlan, SubGoalKind, WorldMap, WorldObject
 from uavlm.language.backends import BackendError, OllamaBackend, VlmReply
 from uavlm.language.bench import MISSIONS
 from uavlm.language.interpreter import VlmSceneInterpreter
-from uavlm.language.prompt import commanded_targets, mission_verb, unmapped_clauses
+from uavlm.language.profiles import ProfiledInterpreter
+from uavlm.language.prompt import commanded_targets, mentioned, mission_verb, unmapped_clauses
 from uavlm.perception.synthetic import DEFAULT_MISSION, demo_world, make_state
+from uavlm.sim.config import load_platform, load_sim_config
 
 FULL = [("observe", "depot"), ("goto", "bridge"), ("return", "home")]
 HOME = [("return", "home")]
@@ -202,3 +206,50 @@ def test_num_ctx_is_sent_only_when_set(num_ctx: int | None) -> None:
     options = OllamaBackend("m", num_ctx=num_ctx)._options
     assert options.get("num_ctx") == num_ctx
     assert ("num_ctx" in options) == (num_ctx is not None)
+
+
+@pytest.mark.parametrize(
+    ("text", "depot", "bridge", "commanded"),
+    [
+        ("Depoya gidip köprüyü gözlemle.", "goto", "observe", ["depot", "bridge"]),
+        ("Depoya gidin, köprüyü inceleyin.", "goto", "observe", ["depot", "bridge"]),
+        ("Depoya varıp köprüyü gözlemle.", "goto", "observe", ["depot", "bridge"]),
+        ("Depoyu kontrol edip üsse dön.", "observe", None, ["depot"]),
+        ("Depoyu kontrol ederek köprüye git.", "observe", "goto", ["depot", "bridge"]),
+    ],
+)
+def test_softened_verb_stems(
+    text: str, depot: str, bridge: str | None, commanded: list[str]
+) -> None:
+    world = demo_world()
+    objs = {o.object_id: o for o in world.objects}
+    assert mission_verb(objs["depot"], text) == depot
+    assert mission_verb(objs["bridge"], text) == bridge
+    assert [o.object_id for o in commanded_targets(world, text)] == commanded
+
+
+def test_survey_step_gets_the_same_checks_as_observe() -> None:
+    steps = [("survey", "tower"), ("survey", "depot"), *HOME]
+    fixed = [("survey", "depot"), *HOME]
+    interp = VlmSceneInterpreter(Scripted([answer(steps), answer(fixed)]))
+    plan = ask(interp, "Kuleyi tara, depoyu tara, sonra geri dön.")
+    assert [g.kind for g in plan.subgoals] == [SubGoalKind.OBSERVE, SubGoalKind.RETURN]
+    assert interp.last_call is not None
+    assert len(interp.last_call.attempts) == 2
+
+
+def test_vlm_flies_with_the_team_planner() -> None:
+    try_register_team_methods()
+    platform, cfg = load_platform(), load_sim_config()
+    ours, vlm = (build_method(n, platform, cfg) for n in ("OURS-nmpc", "VLM-P1-OURS"))
+    assert isinstance(vlm.interpreter, ProfiledInterpreter)
+    assert isinstance(vlm.grounder, EvidenceClaimGrounder)
+    for slot in ("generator", "evaluator", "selector", "supervisor", "controller"):
+        assert type(getattr(vlm, slot)) is type(getattr(ours, slot))
+
+
+def test_name_match_needs_the_softened_letter() -> None:
+    car = WorldObject("car", "araç", "vehicle", (0.0, 0.0, 0.0), 5.0)
+    assert mentioned(car, "Aracı gözlemle.")
+    assert not mentioned(car, "Araziyi tara.")
+    assert unmapped_clauses(WorldMap("m", (car,)), "Araziyi tara.") == ["araziyi tara"]

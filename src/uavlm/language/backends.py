@@ -1,4 +1,5 @@
 import io
+import os
 import time
 from dataclasses import dataclass
 from typing import Final, Protocol
@@ -7,6 +8,9 @@ import numpy as np
 import ollama
 from numpy.typing import NDArray
 from PIL import Image
+
+# Local Ollama by default; UAVLM_MODEL and OLLAMA_HOST select another model or machine.
+DEFAULT_MODEL: Final[str] = os.environ.get("UAVLM_MODEL") or "gemma4:12b"
 
 _RGB_NDIM: Final[int] = 3
 _RGB_CHANNELS: Final[int] = 3

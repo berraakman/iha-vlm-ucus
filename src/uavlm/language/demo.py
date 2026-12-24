@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 from PIL import Image, ImageDraw, ImageFont
 
 from uavlm.interfaces import SemanticPlan, WorldMap
-from uavlm.language.backends import OllamaBackend
+from uavlm.language.backends import DEFAULT_MODEL, OllamaBackend
 from uavlm.language.interpreter import CallRecord, InterpreterConfig, VlmSceneInterpreter
 from uavlm.language.smoke import Box, iou
 from uavlm.perception.synthetic import (
@@ -25,7 +25,6 @@ from uavlm.perception.synthetic import (
     render_view,
 )
 
-DEFAULT_MODEL: Final[str] = "gemma4:12b-it-q4_K_M"
 FONT: Final[str] = "/System/Library/Fonts/Supplemental/Arial Bold.ttf"
 _VISIBLE_THRESHOLD: Final[float] = 0.5
 _MIN_RETRIES_TO_NOTE: Final[int] = 2

@@ -33,21 +33,25 @@ _OBSERVE_VERBS: Final[tuple[str, ...]] = (
     "gözlem yap",
     "incele",
     "gözetle",
-    "kontrol et",
+    "kontrol e[td]",  # "kontrol et", "kontrol edip"
     "fotoğrafla",
     "izle",
     "tara",
 )
-_GOTO_VERBS: Final[tuple[str, ...]] = ("git", "geç", "uç", "ulaş", "dön", "var")
 _VERB_ENDINGS: Final[str] = r"(?:y?[ıiuü]p|y?[ıiuü]n(?:[ıiuü]z)?|y?[ae]r[ae]k|y?[ae]l[ıi]m)?(?!\w)"
 _OBS_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:" + "|".join(_OBSERVE_VERBS) + r")" + _VERB_ENDINGS
 )
-_GOTO_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:git|geç|uç|ulaş|dön)" + _VERB_ENDINGS)
+_GOTO_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:gi[td]|geç|uç|ulaş|dön)" + _VERB_ENDINGS)
 # Exclude existential "var" ("yangın var"); require a command suffix.
 _VAR_CMD_RE: Final[re.Pattern[str]] = re.compile(r"\bvar(?:[ıi]p|[ıi]n(?:[ıi]z)?|arak|alım)(?!\w)")
 _TARGET_VERB: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:" + "|".join((*_OBSERVE_VERBS, "git", "geç", "uç", "ulaş")) + r")" + _VERB_ENDINGS
+    r"\b(?:"
+    + "|".join((*_OBSERVE_VERBS, "gi[td]", "geç", "uç", "ulaş"))
+    + r")"
+    + _VERB_ENDINGS
+    + "|"
+    + _VAR_CMD_RE.pattern
 )
 _CONDITION: Final[re.Pattern[str]] = re.compile(
     r"\b(?:eğer|veya|ya da)\b|\b(?:var|yok)sa\b|\w[ae]?rs[ae]\w*\b"
@@ -118,9 +122,9 @@ def names_of(obj: WorldObject) -> list[str]:
 def _name_pattern(name: str) -> str:
     norm = normalize_tr(name)
     escaped = re.escape(norm)
-    if len(name) > _MIN_SOFTEN_LEN and norm[-1] in "pçtk":
-        stem = re.escape(norm[:-1])
-        return rf"(?<!\w)(?:{escaped}|{stem}[bcçdgğptk]?)"
+    soft = _SOFTEN_MAP.get(norm[-1])
+    if len(norm) > _MIN_SOFTEN_LEN and soft is not None:
+        return rf"(?<!\w)(?:{escaped}|{re.escape(norm[:-1])}{soft})"
     return rf"(?<!\w){escaped}"
 
 

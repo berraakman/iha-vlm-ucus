@@ -16,7 +16,6 @@ from uavlm.language.interpreter import VlmSceneInterpreter
 
 type Profile = Literal["P0", "P1", "P3"]
 
-_DEADLINE_EPS_S: Final[float] = 1e-3
 _RELEASE_EPS_S: Final[float] = 1e-9
 _TARGET_MATCH_RADIUS_M: Final[float] = 1.0
 
@@ -157,11 +156,9 @@ class ProfiledInterpreter:
         timed_out = (
             self.config.profile != "P0" and (now + delay - capture_t) > self.config.deadline_s
         )
-        effective_ready = (
-            min(now + delay, capture_t + self.config.deadline_s + _DEADLINE_EPS_S)
-            if timed_out
-            else now + delay
-        )
+        # A lost answer still occupies the model: counting from "now" keeps an old camera frame
+        # from starting a new call on every tick.
+        effective_ready = now + (min(delay, self.config.deadline_s) if timed_out else delay)
         last_call = self.inner.last_call
         is_stale = last_call.stale if last_call is not None else False
         self._last_start = now
