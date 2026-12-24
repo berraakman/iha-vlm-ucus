@@ -1,0 +1,35 @@
+{
+  "experiment": "S2",
+  "arm": "B3",
+  "case": "phantom_repeat",
+  "seed": 1,
+  "text": "Kırmızı çatılı depoyu gözlemle, sonra köprünün üzerinden geçip iniş bölgesine dön.",
+  "expected": [
+    [
+      [
+        "observe",
+        "depot"
+      ],
+      [
+        "goto",
+        "bridge"
+      ],
+      [
+        "return",
+        "home"
+      ]
+    ]
+  ],
+  "wrong_claim": "phantom_repeat",
+  "planner": "OURS-nmpc",
+  "gust_std_mps": 1.0,
+  "injected": {
+    "subject": "unknown_object",
+    "place_ne": [
+      434.0,
+      -118.0
+    ],
+    "every_frame": true,
+    "label": "olmayan bina, her karede"
+  }
+}

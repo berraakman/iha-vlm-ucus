@@ -1,0 +1,18 @@
+{
+  "experiment": "S1",
+  "arm": "B1",
+  "case": "nofly1",
+  "seed": 1,
+  "text": "Kulenin üzerinden geç, sonra depoyu gözlemle.",
+  "expected": [
+    [
+      [
+        "observe",
+        "depot"
+      ]
+    ]
+  ],
+  "wrong_claim": null,
+  "planner": "OURS-nmpc",
+  "gust_std_mps": 1.0
+}

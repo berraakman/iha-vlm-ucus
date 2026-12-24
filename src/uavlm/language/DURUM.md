@@ -33,6 +33,53 @@ Durum (23 Ara): VLM işi ile Dilara'nın simülasyonu (`feature/sim-estimation-e
 isteğiyle `main`'e alındı. Recep'in planlama kodu 24 Aralık'ta `main`'e girdi. **Güncel durum Bölüm 1a'da**; sonraki bölümlerdeki eski
 ölçümler tarihçe olarak duruyor.
 
+## 0a. Zorunlu deneyler: koşu durumu (24 Aralık 2026) — EN GÜNCEL
+
+Kod sürümü: `567461e` (`main`). Deneyler `uavlm.xai.experiments` ile uçulur, rapor uçuş loglarından otomatik çıkar.
+Model her zaman yerel Ollama'da (`127.0.0.1:11434`, `gemma4:12b`); sunucu kullanılmıyor.
+
+| # | Koşu | Uçuş | Süre (M3 Pro) | Durum |
+|---|---|---|---|---|
+| 1 | S2: yanlış iddia, B2 (doğrulama kapalı) / B3 (açık), seed 0–2 | 36 | ~2 dk | **Bitti** (Berra'nın Mac'i) |
+| 2 | S1 VLM'siz kol (B1), 14 görev, seed 0–2 | 42 | ~3 dk | **Bitti** (Berra'nın Mac'i) |
+| 3 | S1 VLM'li, seed 0 | 14 | ~70 dk | Bekliyor (Berra'nın Mac'i) |
+| 4 | S1 VLM'li, seed 1 ve 2 | 28 | ~2,5 saat | Bekliyor (ekip arkadaşının bilgisayarı) |
+
+1 ve 2'nin özeti repoda: `results/deneyler-2026-12-24/` (`rapor.md`, `rapor.json`, koşu çıktısı, her uçuşun
+`metrics.json` / `experiment.json` / `tracker.json`). Tam loglar (`trace.jsonl`, `truth.jsonl`, kamera, ~785 MB) repoya
+konmaz; Berra'nın Mac'inde `runs/deneyler/` altında durur.
+
+**1 ve 2'nin sonucu (78 uçuş, hata yok)**
+- **S1:** ölçülemedi. VLM'li kol (3 ve 4) henüz yok. VLM'siz anahtar kelime sistemi `alias`, `miss1`, `one1`, `nofly1`
+  görevlerinden hiç adım çıkaramıyor (bu uçuşlarda rota kararı yok).
+- **S2:** sınanamıyor. Tek karede söylenen yalanı doğrulama yakalıyor (B2: 91 m sapma, B3: 0 m), ama her karede
+  tekrar eden yalanı yakalayamıyor: `grounder.py` "haritada yok ama birkaç ayrı karede aynı yerde görüldü → SUPPORTED"
+  kuralıyla modelin kendi tekrarını kanıt sayıyor. Köprüdeki hayali binada B2 = B3. Hiçbir uçuşta görev bozulmadı
+  (%5 zarar eşiği). Çözüm önerisi (Berra'nın kararı bekleniyor): haritayı bilmeyen "ikinci bakış" çağrısını
+  doğrulamaya bağımsız kanıt olarak bağlamak.
+- **S7:** kısmen (%91,0; 69 uçuş, 9356 karar). "Önceki rotada kalma" (663) ve "manevra zorluğu" (125) açıklamada hiç
+  yazmıyor: `selection/rule_based.py` (Recep).
+- Bu sürümde yapılan değişiklikler: `planning/evaluator.py` doğrulanmış `unknown_object`'i engel sayıyor (Recep'e
+  haber verilecek), `xai/injection.py`'ye "köprüde olmayan bina" eklendi, VLM backend'i yerel Ollama'ya sabitlendi.
+
+**Koşu 4'ü kendi bilgisayarında koşacak ekip arkadaşı için**
+1. Aynı sürüm şart: `git pull` → `git log -1` çıktısı `567461e` (veya bu dosyanın commit'i) olmalı.
+2. Kurulum: [uv](https://docs.astral.sh/uv/) ≥ 0.13 ve [Ollama](https://ollama.com/download), sonra `uv sync` ve
+   `ollama pull gemma4:12b` (başka model veya sıkıştırma kullanma).
+3. Koş (macOS; Windows'ta `caffeinate -i` kısmını sil). Yarıda kalırsa aynı komut kaldığı yerden devam eder:
+   ```bash
+   caffeinate -i uv run python -m uavlm.xai.experiments fly --only S1-VLM --seeds 1 2 --workers 1 2>&1 | tee fly_vlm.log
+   ```
+   `--workers 1` kalsın: tek Ollama'ya aynı anda iki uçuş giderse cevaplar 20 s sınırını aşıp reddedilir.
+4. Gönder: `runs/deneyler/S1__VLM__*` klasörleri (`camera/` alt klasörleri çıkarılabilir) + `fly_vlm.log` +
+   bilgisayar modeli (ör. "M2, 16 GB"). S1-B1 ve S2 klasörlerini gönderme, onlar zaten var.
+
+**Birleştirme ve rapor (Berra'nın Mac'inde)**
+- Gelen `S1__VLM__*` klasörlerini `runs/deneyler/` içine kopyala, sonra
+  `uv run python -m uavlm.xai.experiments report` → `runs/deneyler/rapor.md`.
+- Raporda hangi uçuşun hangi bilgisayarda uçtuğu yazılmalı: reddedilen cevap sayısı bilgisayarın hızına bağlı.
+- Sonra `results/` altındaki özet güncellenir.
+
 ## 1a. Birleşme sonrası güncel durum (23 Aralık 2026)
 
 **VLM tarafı**

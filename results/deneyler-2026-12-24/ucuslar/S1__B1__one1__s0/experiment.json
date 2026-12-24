@@ -1,0 +1,18 @@
+{
+  "experiment": "S1",
+  "arm": "B1",
+  "case": "one1",
+  "seed": 0,
+  "text": "Eve dön.",
+  "expected": [
+    [
+      [
+        "return",
+        "home"
+      ]
+    ]
+  ],
+  "wrong_claim": null,
+  "planner": "OURS-nmpc",
+  "gust_std_mps": 1.0
+}

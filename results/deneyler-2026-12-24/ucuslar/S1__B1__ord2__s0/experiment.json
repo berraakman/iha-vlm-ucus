@@ -1,0 +1,26 @@
+{
+  "experiment": "S1",
+  "arm": "B1",
+  "case": "ord2",
+  "seed": 0,
+  "text": "Köprüye ulaş, ardından depoyu izle; iş bitince geri dön.",
+  "expected": [
+    [
+      [
+        "goto",
+        "bridge"
+      ],
+      [
+        "observe",
+        "depot"
+      ],
+      [
+        "return",
+        "home"
+      ]
+    ]
+  ],
+  "wrong_claim": null,
+  "planner": "OURS-nmpc",
+  "gust_std_mps": 1.0
+}

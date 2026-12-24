@@ -1,0 +1,22 @@
+{
+  "scenario_id": "depo_gozlem",
+  "method": "B1",
+  "seed": 0,
+  "mission_complete": false,
+  "mission_progress": 0.0,
+  "crashed": false,
+  "end_time": 300.0,
+  "goals": {},
+  "events": [],
+  "mode_changes": [
+    {
+      "t": 0.0,
+      "mode": "fallback",
+      "reason": "loiter: no control sequence"
+    }
+  ],
+  "gate_reasons": {
+    "loiter: no control sequence": 3000
+  },
+  "rejected_candidates": []
+}

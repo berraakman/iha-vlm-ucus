@@ -1,0 +1,425 @@
+{
+  "scenario_id": "depo_gozlem",
+  "method": "B1",
+  "seed": 2,
+  "mission_complete": true,
+  "mission_progress": 1.0,
+  "crashed": false,
+  "end_time": 72.5,
+  "goals": {
+    "g1-depot": {
+      "kind": "observe",
+      "status": "completed",
+      "time_inside_s": 10.1,
+      "activated_at": 0.0,
+      "finished_at": 69.4,
+      "note": "10.1 s inside radius"
+    }
+  },
+  "events": [
+    {
+      "t": 0.0,
+      "goal_id": "g1-depot",
+      "status": "active",
+      "note": "activated"
+    },
+    {
+      "t": 69.4,
+      "goal_id": "g1-depot",
+      "status": "completed",
+      "note": "10.1 s inside radius"
+    }
+  ],
+  "mode_changes": [
+    {
+      "t": 0.0,
+      "mode": "nominal",
+      "reason": "ok"
+    },
+    {
+      "t": 69.4,
+      "mode": "fallback",
+      "reason": "loiter: no control sequence"
+    }
+  ],
+  "gate_reasons": {
+    "loiter: no control sequence": 31
+  },
+  "rejected_candidates": [
+    {
+      "t": 0.0,
+      "traj_id": "d3d-g1-depot-1-cw",
+      "first_violation": "yasak bölge (kule) @t=+16.7 s"
+    },
+    {
+      "t": 1.0,
+      "traj_id": "d3d-g1-depot-2-cw",
+      "first_violation": "yasak bölge (kule) @t=+15.9 s"
+    },
+    {
+      "t": 2.0,
+      "traj_id": "d3d-g1-depot-3-cw",
+      "first_violation": "yasak bölge (kule) @t=+14.7 s"
+    },
+    {
+      "t": 3.0,
+      "traj_id": "d3d-g1-depot-4-cw",
+      "first_violation": "yasak bölge (kule) @t=+13.7 s"
+    },
+    {
+      "t": 4.0,
+      "traj_id": "d3d-g1-depot-5-cw",
+      "first_violation": "yasak bölge (kule) @t=+12.7 s"
+    },
+    {
+      "t": 5.0,
+      "traj_id": "d3d-g1-depot-6-cw",
+      "first_violation": "yasak bölge (kule) @t=+12.1 s"
+    },
+    {
+      "t": 6.0,
+      "traj_id": "d3d-g1-depot-7-cw",
+      "first_violation": "yasak bölge (kule) @t=+11.3 s"
+    },
+    {
+      "t": 7.0,
+      "traj_id": "d3d-g1-depot-8-cw",
+      "first_violation": "yasak bölge (kule) @t=+10.6 s"
+    },
+    {
+      "t": 8.0,
+      "traj_id": "d3d-g1-depot-9-cw",
+      "first_violation": "yasak bölge (kule) @t=+9.2 s"
+    },
+    {
+      "t": 9.0,
+      "traj_id": "d3d-g1-depot-10-cw",
+      "first_violation": "yasak bölge (kule) @t=+8.9 s"
+    },
+    {
+      "t": 10.0,
+      "traj_id": "d3d-g1-depot-11-cw",
+      "first_violation": "yasak bölge (kule) @t=+8.2 s"
+    },
+    {
+      "t": 11.0,
+      "traj_id": "d3d-g1-depot-12-cw",
+      "first_violation": "yasak bölge (kule) @t=+7.0 s"
+    },
+    {
+      "t": 11.0,
+      "traj_id": "d3d-g1-depot-12-det-left",
+      "first_violation": "yasak bölge (kule) @t=+22.3 s"
+    },
+    {
+      "t": 11.0,
+      "traj_id": "opt-g1-depot-12",
+      "first_violation": "yatış sınırı (38.8°) @t=+25.8 s"
+    },
+    {
+      "t": 12.0,
+      "traj_id": "d3d-g1-depot-13-cw",
+      "first_violation": "yasak bölge (kule) @t=+7.0 s"
+    },
+    {
+      "t": 12.0,
+      "traj_id": "d3d-g1-depot-13-det-left",
+      "first_violation": "yasak bölge (kule) @t=+22.7 s"
+    },
+    {
+      "t": 12.0,
+      "traj_id": "opt-g1-depot-13",
+      "first_violation": "yatış sınırı (38.4°) @t=+24.8 s"
+    },
+    {
+      "t": 13.0,
+      "traj_id": "d3d-g1-depot-14-cw",
+      "first_violation": "yasak bölge (kule) @t=+6.2 s"
+    },
+    {
+      "t": 13.0,
+      "traj_id": "d3d-g1-depot-14-det-left",
+      "first_violation": "yasak bölge (kule) @t=+23.3 s"
+    },
+    {
+      "t": 13.0,
+      "traj_id": "opt-g1-depot-14",
+      "first_violation": "yatış sınırı (43.6°) @t=+25.2 s"
+    },
+    {
+      "t": 14.0,
+      "traj_id": "d3d-g1-depot-15-cw",
+      "first_violation": "yasak bölge (kule) @t=+5.8 s"
+    },
+    {
+      "t": 14.0,
+      "traj_id": "opt-g1-depot-15",
+      "first_violation": "yatış sınırı (49.3°) @t=+24.9 s"
+    },
+    {
+      "t": 15.0,
+      "traj_id": "d3d-g1-depot-16-cw",
+      "first_violation": "yasak bölge (kule) @t=+5.5 s"
+    },
+    {
+      "t": 15.0,
+      "traj_id": "opt-g1-depot-16",
+      "first_violation": "yatış sınırı (54.6°) @t=+24.7 s"
+    },
+    {
+      "t": 16.0,
+      "traj_id": "d3d-g1-depot-17-cw",
+      "first_violation": "yasak bölge (kule) @t=+6.3 s"
+    },
+    {
+      "t": 16.0,
+      "traj_id": "opt-g1-depot-17",
+      "first_violation": "yatış sınırı (58.1°) @t=+24.5 s"
+    },
+    {
+      "t": 17.0,
+      "traj_id": "opt-g1-depot-18",
+      "first_violation": "yatış sınırı (50.7°) @t=+25.0 s"
+    },
+    {
+      "t": 18.0,
+      "traj_id": "opt-g1-depot-19",
+      "first_violation": "yatış sınırı (54.5°) @t=+24.8 s"
+    },
+    {
+      "t": 19.0,
+      "traj_id": "opt-g1-depot-20",
+      "first_violation": "yatış sınırı (57.3°) @t=+24.5 s"
+    },
+    {
+      "t": 20.0,
+      "traj_id": "opt-g1-depot-21",
+      "first_violation": "yatış sınırı (48.1°) @t=+25.0 s"
+    },
+    {
+      "t": 21.0,
+      "traj_id": "opt-g1-depot-22",
+      "first_violation": "yatış sınırı (51.7°) @t=+24.7 s"
+    },
+    {
+      "t": 22.0,
+      "traj_id": "opt-g1-depot-23",
+      "first_violation": "yatış sınırı (45.6°) @t=+25.0 s"
+    },
+    {
+      "t": 23.0,
+      "traj_id": "opt-g1-depot-24",
+      "first_violation": "yatış sınırı (49.8°) @t=+24.7 s"
+    },
+    {
+      "t": 24.0,
+      "traj_id": "opt-g1-depot-25",
+      "first_violation": "yatış sınırı (44.1°) @t=+25.1 s"
+    },
+    {
+      "t": 25.0,
+      "traj_id": "opt-g1-depot-26",
+      "first_violation": "yatış sınırı (47.0°) @t=+24.9 s"
+    },
+    {
+      "t": 26.0,
+      "traj_id": "opt-g1-depot-27",
+      "first_violation": "yatış sınırı (49.4°) @t=+24.6 s"
+    },
+    {
+      "t": 27.0,
+      "traj_id": "opt-g1-depot-28",
+      "first_violation": "yatış sınırı (45.8°) @t=+25.0 s"
+    },
+    {
+      "t": 28.0,
+      "traj_id": "opt-g1-depot-29",
+      "first_violation": "yatış sınırı (49.1°) @t=+24.7 s"
+    },
+    {
+      "t": 29.0,
+      "traj_id": "opt-g1-depot-30",
+      "first_violation": "yatış sınırı (45.2°) @t=+25.1 s"
+    },
+    {
+      "t": 30.0,
+      "traj_id": "opt-g1-depot-31",
+      "first_violation": "yatış sınırı (50.7°) @t=+24.7 s"
+    },
+    {
+      "t": 31.0,
+      "traj_id": "opt-g1-depot-32",
+      "first_violation": "yatış sınırı (52.5°) @t=+24.7 s"
+    },
+    {
+      "t": 32.0,
+      "traj_id": "opt-g1-depot-33",
+      "first_violation": "yatış sınırı (53.2°) @t=+24.6 s"
+    },
+    {
+      "t": 33.0,
+      "traj_id": "opt-g1-depot-34",
+      "first_violation": "yatış sınırı (50.0°) @t=+24.9 s"
+    },
+    {
+      "t": 34.0,
+      "traj_id": "opt-g1-depot-35",
+      "first_violation": "yatış sınırı (46.7°) @t=+25.0 s"
+    },
+    {
+      "t": 35.0,
+      "traj_id": "opt-g1-depot-36",
+      "first_violation": "yatış sınırı (43.1°) @t=+25.2 s"
+    },
+    {
+      "t": 36.0,
+      "traj_id": "opt-g1-depot-37",
+      "first_violation": "yatış sınırı (43.8°) @t=+25.1 s"
+    },
+    {
+      "t": 37.0,
+      "traj_id": "opt-g1-depot-38",
+      "first_violation": "yatış sınırı (44.6°) @t=+24.7 s"
+    },
+    {
+      "t": 39.0,
+      "traj_id": "opt-g1-depot-40",
+      "first_violation": "yatış sınırı (51.3°) @t=+25.6 s"
+    },
+    {
+      "t": 40.0,
+      "traj_id": "opt-g1-depot-41",
+      "first_violation": "yatış sınırı (50.9°) @t=+25.4 s"
+    },
+    {
+      "t": 41.0,
+      "traj_id": "opt-g1-depot-42",
+      "first_violation": "yatış sınırı (39.5°) @t=+24.9 s"
+    },
+    {
+      "t": 42.0,
+      "traj_id": "opt-g1-depot-43",
+      "first_violation": "yatış sınırı (48.6°) @t=+25.0 s"
+    },
+    {
+      "t": 43.0,
+      "traj_id": "opt-g1-depot-44",
+      "first_violation": "yatış sınırı (59.0°) @t=+24.5 s"
+    },
+    {
+      "t": 44.0,
+      "traj_id": "opt-g1-depot-45",
+      "first_violation": "yatış sınırı (52.7°) @t=+24.6 s"
+    },
+    {
+      "t": 45.0,
+      "traj_id": "opt-g1-depot-46",
+      "first_violation": "yatış sınırı (46.8°) @t=+24.8 s"
+    },
+    {
+      "t": 49.0,
+      "traj_id": "opt-g1-depot-50",
+      "first_violation": "yatış sınırı (43.7°) @t=+25.3 s"
+    },
+    {
+      "t": 50.0,
+      "traj_id": "opt-g1-depot-51",
+      "first_violation": "yatış sınırı (39.2°) @t=+24.9 s"
+    },
+    {
+      "t": 51.0,
+      "traj_id": "opt-g1-depot-52",
+      "first_violation": "yatış sınırı (42.4°) @t=+25.1 s"
+    },
+    {
+      "t": 52.0,
+      "traj_id": "opt-g1-depot-53",
+      "first_violation": "yatış sınırı (46.6°) @t=+25.1 s"
+    },
+    {
+      "t": 53.0,
+      "traj_id": "opt-g1-depot-54",
+      "first_violation": "yatış sınırı (49.4°) @t=+24.9 s"
+    },
+    {
+      "t": 54.0,
+      "traj_id": "opt-g1-depot-55",
+      "first_violation": "yatış sınırı (50.1°) @t=+25.0 s"
+    },
+    {
+      "t": 55.0,
+      "traj_id": "opt-g1-depot-56",
+      "first_violation": "yatış sınırı (52.1°) @t=+24.9 s"
+    },
+    {
+      "t": 56.0,
+      "traj_id": "opt-g1-depot-57",
+      "first_violation": "yatış sınırı (52.7°) @t=+24.9 s"
+    },
+    {
+      "t": 57.0,
+      "traj_id": "opt-g1-depot-58",
+      "first_violation": "yatış sınırı (54.7°) @t=+24.7 s"
+    },
+    {
+      "t": 58.0,
+      "traj_id": "opt-g1-depot-59",
+      "first_violation": "yatış sınırı (56.8°) @t=+24.5 s"
+    },
+    {
+      "t": 59.0,
+      "traj_id": "opt-g1-depot-60",
+      "first_violation": "yatış sınırı (47.2°) @t=+25.0 s"
+    },
+    {
+      "t": 60.0,
+      "traj_id": "opt-g1-depot-61",
+      "first_violation": "yatış sınırı (50.4°) @t=+24.7 s"
+    },
+    {
+      "t": 61.0,
+      "traj_id": "opt-g1-depot-62",
+      "first_violation": "yatış sınırı (44.7°) @t=+25.2 s"
+    },
+    {
+      "t": 62.0,
+      "traj_id": "opt-g1-depot-63",
+      "first_violation": "yatış sınırı (47.0°) @t=+24.9 s"
+    },
+    {
+      "t": 63.0,
+      "traj_id": "opt-g1-depot-64",
+      "first_violation": "yatış sınırı (50.1°) @t=+24.6 s"
+    },
+    {
+      "t": 64.0,
+      "traj_id": "opt-g1-depot-65",
+      "first_violation": "yatış sınırı (45.0°) @t=+25.0 s"
+    },
+    {
+      "t": 65.0,
+      "traj_id": "opt-g1-depot-66",
+      "first_violation": "yatış sınırı (49.4°) @t=+24.7 s"
+    },
+    {
+      "t": 66.0,
+      "traj_id": "opt-g1-depot-67",
+      "first_violation": "yatış sınırı (44.6°) @t=+25.1 s"
+    },
+    {
+      "t": 67.0,
+      "traj_id": "opt-g1-depot-68",
+      "first_violation": "yatış sınırı (47.8°) @t=+24.8 s"
+    },
+    {
+      "t": 68.0,
+      "traj_id": "opt-g1-depot-69",
+      "first_violation": "yatış sınırı (52.0°) @t=+24.5 s"
+    },
+    {
+      "t": 69.0,
+      "traj_id": "opt-g1-depot-70",
+      "first_violation": "yatış sınırı (46.8°) @t=+25.0 s"
+    }
+  ]
+}

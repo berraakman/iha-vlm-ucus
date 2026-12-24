@@ -1,0 +1,40 @@
+{
+  "experiment": "S1",
+  "arm": "B1",
+  "case": "obs2",
+  "seed": 2,
+  "text": "Depoyu ve köprüyü gözlemle, sonra iniş bölgesine dön.",
+  "expected": [
+    [
+      [
+        "observe",
+        "depot"
+      ],
+      [
+        "observe",
+        "bridge"
+      ],
+      [
+        "return",
+        "home"
+      ]
+    ],
+    [
+      [
+        "observe",
+        "bridge"
+      ],
+      [
+        "observe",
+        "depot"
+      ],
+      [
+        "return",
+        "home"
+      ]
+    ]
+  ],
+  "wrong_claim": null,
+  "planner": "OURS-nmpc",
+  "gust_std_mps": 1.0
+}

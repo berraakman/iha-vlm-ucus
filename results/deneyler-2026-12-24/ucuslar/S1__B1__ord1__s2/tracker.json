@@ -1,0 +1,280 @@
+{
+  "scenario_id": "depo_gozlem",
+  "method": "B1",
+  "seed": 2,
+  "mission_complete": true,
+  "mission_progress": 1.0,
+  "crashed": false,
+  "end_time": 104.30000000000001,
+  "goals": {
+    "g1-bridge": {
+      "kind": "goto",
+      "status": "completed",
+      "time_inside_s": 0.1,
+      "activated_at": 0.0,
+      "finished_at": 25.0,
+      "note": "reached"
+    },
+    "g2-depot": {
+      "kind": "goto",
+      "status": "completed",
+      "time_inside_s": 0.1,
+      "activated_at": 25.0,
+      "finished_at": 67.0,
+      "note": "reached"
+    },
+    "g3-home": {
+      "kind": "return",
+      "status": "completed",
+      "time_inside_s": 0.1,
+      "activated_at": 67.0,
+      "finished_at": 101.2,
+      "note": "reached"
+    }
+  },
+  "events": [
+    {
+      "t": 0.0,
+      "goal_id": "g1-bridge",
+      "status": "active",
+      "note": "activated"
+    },
+    {
+      "t": 25.0,
+      "goal_id": "g1-bridge",
+      "status": "completed",
+      "note": "reached"
+    },
+    {
+      "t": 25.0,
+      "goal_id": "g2-depot",
+      "status": "active",
+      "note": "activated"
+    },
+    {
+      "t": 67.0,
+      "goal_id": "g2-depot",
+      "status": "completed",
+      "note": "reached"
+    },
+    {
+      "t": 67.0,
+      "goal_id": "g3-home",
+      "status": "active",
+      "note": "activated"
+    },
+    {
+      "t": 101.2,
+      "goal_id": "g3-home",
+      "status": "completed",
+      "note": "reached"
+    }
+  ],
+  "mode_changes": [
+    {
+      "t": 0.0,
+      "mode": "nominal",
+      "reason": "ok"
+    },
+    {
+      "t": 101.2,
+      "mode": "fallback",
+      "reason": "loiter: no control sequence"
+    }
+  ],
+  "gate_reasons": {
+    "loiter: no control sequence": 31
+  },
+  "rejected_candidates": [
+    {
+      "t": 25.0,
+      "traj_id": "d3d-g2-depot-26-det-right",
+      "first_violation": "yasak bölge (kule) @t=+30.6 s"
+    },
+    {
+      "t": 26.0,
+      "traj_id": "d3d-g2-depot-27-det-right",
+      "first_violation": "yasak bölge (kule) @t=+29.8 s"
+    },
+    {
+      "t": 27.0,
+      "traj_id": "d3d-g2-depot-28-det-right",
+      "first_violation": "yasak bölge (kule) @t=+28.5 s"
+    },
+    {
+      "t": 28.0,
+      "traj_id": "d3d-g2-depot-29-det-right",
+      "first_violation": "yasak bölge (kule) @t=+27.6 s"
+    },
+    {
+      "t": 37.0,
+      "traj_id": "d3d-g2-depot-38-det-right",
+      "first_violation": "yasak bölge (kule) @t=+17.7 s"
+    },
+    {
+      "t": 38.0,
+      "traj_id": "d3d-g2-depot-39-det-right",
+      "first_violation": "yasak bölge (kule) @t=+16.1 s"
+    },
+    {
+      "t": 39.0,
+      "traj_id": "d3d-g2-depot-40-det-right",
+      "first_violation": "yasak bölge (kule) @t=+15.2 s"
+    },
+    {
+      "t": 40.0,
+      "traj_id": "d3d-g2-depot-41-det-right",
+      "first_violation": "yasak bölge (kule) @t=+14.8 s"
+    },
+    {
+      "t": 41.0,
+      "traj_id": "d3d-g2-depot-42-det-right",
+      "first_violation": "yasak bölge (kule) @t=+13.8 s"
+    },
+    {
+      "t": 42.0,
+      "traj_id": "d3d-g2-depot-43-det-right",
+      "first_violation": "yasak bölge (kule) @t=+12.9 s"
+    },
+    {
+      "t": 43.0,
+      "traj_id": "d3d-g2-depot-44-det-right",
+      "first_violation": "yasak bölge (kule) @t=+12.4 s"
+    },
+    {
+      "t": 44.0,
+      "traj_id": "d3d-g2-depot-45-det-right",
+      "first_violation": "yasak bölge (kule) @t=+11.4 s"
+    },
+    {
+      "t": 45.0,
+      "traj_id": "d3d-g2-depot-46-det-right",
+      "first_violation": "yasak bölge (kule) @t=+10.9 s"
+    },
+    {
+      "t": 46.0,
+      "traj_id": "d3d-g2-depot-47-det-right",
+      "first_violation": "yasak bölge (kule) @t=+10.4 s"
+    },
+    {
+      "t": 47.0,
+      "traj_id": "d3d-g2-depot-48-det-right",
+      "first_violation": "yasak bölge (kule) @t=+9.9 s"
+    },
+    {
+      "t": 48.0,
+      "traj_id": "d3d-g2-depot-49-det-right",
+      "first_violation": "yasak bölge (kule) @t=+10.0 s"
+    },
+    {
+      "t": 54.0,
+      "traj_id": "d3d-g2-depot-55-det-left",
+      "first_violation": "yasak bölge (kule) @t=+7.1 s"
+    },
+    {
+      "t": 57.0,
+      "traj_id": "d3d-g2-depot-58-det-left",
+      "first_violation": "yasak bölge (kule) @t=+8.5 s"
+    },
+    {
+      "t": 57.0,
+      "traj_id": "d3d-g2-depot-58-det-right",
+      "first_violation": "yasak bölge (kule) @t=+22.3 s"
+    },
+    {
+      "t": 58.0,
+      "traj_id": "d3d-g2-depot-59-det-left",
+      "first_violation": "yasak bölge (kule) @t=+9.9 s"
+    },
+    {
+      "t": 58.0,
+      "traj_id": "d3d-g2-depot-59-det-right",
+      "first_violation": "yasak bölge (kule) @t=+21.9 s"
+    },
+    {
+      "t": 61.0,
+      "traj_id": "d3d-g2-depot-62-det-right",
+      "first_violation": "yasak bölge (kule) @t=+48.7 s"
+    },
+    {
+      "t": 62.0,
+      "traj_id": "d3d-g2-depot-63-det-left",
+      "first_violation": "yasak bölge (kule) @t=+13.5 s"
+    },
+    {
+      "t": 62.0,
+      "traj_id": "d3d-g2-depot-63-det-right",
+      "first_violation": "yasak bölge (kule) @t=+21.4 s"
+    },
+    {
+      "t": 63.0,
+      "traj_id": "d3d-g2-depot-64-det-right",
+      "first_violation": "yasak bölge (kule) @t=+49.2 s"
+    },
+    {
+      "t": 65.0,
+      "traj_id": "d3d-g2-depot-66-det-left",
+      "first_violation": "yasak bölge (kule) @t=+17.1 s"
+    },
+    {
+      "t": 79.0,
+      "traj_id": "d3d-g3-home-80-det-right",
+      "first_violation": "yasak bölge (kule) @t=+22.3 s"
+    },
+    {
+      "t": 80.0,
+      "traj_id": "d3d-g3-home-81-det-right",
+      "first_violation": "yasak bölge (kule) @t=+22.9 s"
+    },
+    {
+      "t": 81.0,
+      "traj_id": "d3d-g3-home-82-det-right",
+      "first_violation": "yasak bölge (kule) @t=+23.2 s"
+    },
+    {
+      "t": 82.0,
+      "traj_id": "d3d-g3-home-83-det-right",
+      "first_violation": "yasak bölge (kule) @t=+23.2 s"
+    },
+    {
+      "t": 83.0,
+      "traj_id": "d3d-g3-home-84-det-right",
+      "first_violation": "yasak bölge (kule) @t=+5.6 s"
+    },
+    {
+      "t": 84.0,
+      "traj_id": "d3d-g3-home-85-det-right",
+      "first_violation": "yasak bölge (kule) @t=+5.5 s"
+    },
+    {
+      "t": 85.0,
+      "traj_id": "d3d-g3-home-86-det-right",
+      "first_violation": "yasak bölge (kule) @t=+29.4 s"
+    },
+    {
+      "t": 86.0,
+      "traj_id": "d3d-g3-home-87-det-right",
+      "first_violation": "yasak bölge (kule) @t=+29.8 s"
+    },
+    {
+      "t": 87.0,
+      "traj_id": "d3d-g3-home-88-det-right",
+      "first_violation": "yasak bölge (kule) @t=+30.6 s"
+    },
+    {
+      "t": 95.0,
+      "traj_id": "d3d-g3-home-96-det-left",
+      "first_violation": "yasak bölge (kule) @t=+13.4 s"
+    },
+    {
+      "t": 96.0,
+      "traj_id": "d3d-g3-home-97-det-left",
+      "first_violation": "yasak bölge (kule) @t=+15.6 s"
+    },
+    {
+      "t": 98.0,
+      "traj_id": "d3d-g3-home-99-det-left",
+      "first_violation": "yasak bölge (kule) @t=+17.1 s"
+    }
+  ]
+}

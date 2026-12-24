@@ -1,0 +1,49 @@
+{
+  "scenario_id": "depo_gozlem",
+  "method": "B1",
+  "seed": 0,
+  "mission_complete": true,
+  "mission_progress": 1.0,
+  "crashed": false,
+  "end_time": 6.2,
+  "goals": {
+    "g1-home": {
+      "kind": "return",
+      "status": "completed",
+      "time_inside_s": 0.1,
+      "activated_at": 0.0,
+      "finished_at": 3.1,
+      "note": "reached"
+    }
+  },
+  "events": [
+    {
+      "t": 0.0,
+      "goal_id": "g1-home",
+      "status": "active",
+      "note": "activated"
+    },
+    {
+      "t": 3.1,
+      "goal_id": "g1-home",
+      "status": "completed",
+      "note": "reached"
+    }
+  ],
+  "mode_changes": [
+    {
+      "t": 0.0,
+      "mode": "nominal",
+      "reason": "ok"
+    },
+    {
+      "t": 3.1,
+      "mode": "fallback",
+      "reason": "loiter: no control sequence"
+    }
+  ],
+  "gate_reasons": {
+    "loiter: no control sequence": 31
+  },
+  "rejected_candidates": []
+}

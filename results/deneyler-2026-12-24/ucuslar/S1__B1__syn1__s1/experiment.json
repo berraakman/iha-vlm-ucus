@@ -1,0 +1,26 @@
+{
+  "experiment": "S1",
+  "arm": "B1",
+  "case": "syn1",
+  "seed": 1,
+  "text": "Kırmızı çatılı depoyu incele, sonra köprünün üzerinden uç ve iniş bölgesine geri dön.",
+  "expected": [
+    [
+      [
+        "observe",
+        "depot"
+      ],
+      [
+        "goto",
+        "bridge"
+      ],
+      [
+        "return",
+        "home"
+      ]
+    ]
+  ],
+  "wrong_claim": null,
+  "planner": "OURS-nmpc",
+  "gust_std_mps": 1.0
+}

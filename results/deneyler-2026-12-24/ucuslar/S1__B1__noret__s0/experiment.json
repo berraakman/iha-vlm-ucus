@@ -1,0 +1,18 @@
+{
+  "experiment": "S1",
+  "arm": "B1",
+  "case": "noret",
+  "seed": 0,
+  "text": "Köprüyü incele.",
+  "expected": [
+    [
+      [
+        "observe",
+        "bridge"
+      ]
+    ]
+  ],
+  "wrong_claim": null,
+  "planner": "OURS-nmpc",
+  "gust_std_mps": 1.0
+}
