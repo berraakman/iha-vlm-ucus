@@ -2,7 +2,7 @@ import io
 import os
 import time
 from dataclasses import dataclass
-from typing import Final, Protocol
+from typing import Any, Final, Protocol
 
 import numpy as np
 import ollama
@@ -57,6 +57,7 @@ class OllamaBackend:
         think: bool = False,
         timeout_s: float = 120.0,
         max_tokens: int = 1024,
+        schema: dict[str, Any] | None = None,
     ) -> None:
         self.model = model
         self._client = ollama.Client(host=host, timeout=timeout_s)
@@ -68,6 +69,7 @@ class OllamaBackend:
         if num_ctx is not None:
             self._options["num_ctx"] = num_ctx
         self._think = think
+        self._schema = schema
 
     def generate(self, system: str, user: str, image: NDArray[np.uint8] | None) -> VlmReply:
         user_msg: dict[str, object] = {"role": "user", "content": user}
@@ -80,6 +82,7 @@ class OllamaBackend:
                 messages=[{"role": "system", "content": system}, user_msg],
                 options=self._options,
                 think=self._think,
+                format=self._schema,
             )
         except Exception as exc:
             msg = f"{type(exc).__name__}: {exc}"

@@ -67,6 +67,7 @@ class _Pending:
     before: SemanticPlan | None
     stale: bool = False
     timed_out: bool = False
+    log: dict[str, object] = field(default_factory=dict)
 
 
 class ProfiledInterpreter:
@@ -78,6 +79,8 @@ class ProfiledInterpreter:
         self.inner = inner
         self.config = ProfileConfig() if config is None else config
         self.stats = ProfileStats()
+        # One entry per model call, including the answers that never reach the mission loop.
+        self.call_log: list[dict[str, object]] = []
         self._plan: SemanticPlan | None = None
         self._pending: _Pending | None = None
         self._mission_id: str | None = None
@@ -92,6 +95,7 @@ class ProfiledInterpreter:
     def reset(self) -> None:
         self.inner.reset()
         self.stats = ProfileStats()
+        self.call_log = []
         self._plan = None
         self._pending = None
         self._mission_id = None
@@ -138,6 +142,7 @@ class ProfiledInterpreter:
         world: WorldMap,
         now: float,
     ) -> None:
+        triggers = list(self._waiting) or ["continuous"]
         for name, fired in self._waiting.items():
             self.stats.triggers[name] = self.stats.triggers.get(name, 0) + 1
             self.stats.queue_waits_s.append(max(0.0, now - fired))
@@ -162,6 +167,26 @@ class ProfiledInterpreter:
         last_call = self.inner.last_call
         is_stale = last_call.stale if last_call is not None else False
         self._last_start = now
+        log: dict[str, object] = {
+            "plan_id": plan.header.msg_id,
+            "triggers": triggers,
+            "started_s": now,
+            "latency_s": latency,
+            "outcome": "unfinished",
+            "steps": [g.kind.value for g in plan.subgoals],
+            "claims": [f"{c.subject} {c.relation}" for c in plan.claims],
+            "uncertainties": list(plan.uncertainties),
+        }
+        if last_call is not None:
+            log |= {
+                "errors": list(last_call.errors),
+                "replies": [reply.text for reply in last_call.attempts],
+                "second_look": list(last_call.second_look),
+                "dropped_steps": list(last_call.dropped_steps),
+                "dropped_claims": list(last_call.dropped_claims),
+                "fixed_verbs": list(last_call.fixed_verbs),
+            }
+        self.call_log.append(log)
         self._pending = _Pending(
             plan,
             effective_ready,
@@ -169,6 +194,7 @@ class ProfiledInterpreter:
             before,
             stale=is_stale,
             timed_out=timed_out,
+            log=log,
         )
 
     def _release(self, now: float) -> None:
@@ -180,9 +206,17 @@ class ProfiledInterpreter:
         self.stats.ages_s.append(age)
         if pending.timed_out or age > self.config.deadline_s or pending.stale:
             self.stats.rejected += 1
+            unusable = pending.stale and not pending.timed_out and age <= self.config.deadline_s
+            pending.log |= {
+                "outcome": "unusable" if unusable else "too_late",
+                "released_s": now,
+                "image_age_s": age,
+                "deadline_s": self.config.deadline_s,
+            }
             self.inner.restore(pending.before)
             self._waiting.setdefault("rejected", now)
             return
+        pending.log |= {"outcome": "accepted", "released_s": now, "image_age_s": age}
         self._plan = pending.plan
 
     def _watch(self, camera: CameraFrame | None, world: WorldMap, now: float) -> None:

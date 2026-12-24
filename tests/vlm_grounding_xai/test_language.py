@@ -426,11 +426,29 @@ def test_mission_verb_follows_turkish_verb_final_order() -> None:
     assert mission_verb(depot, "Eve dön.") is None
 
 
-def test_goto_for_an_observe_target_is_rejected_and_retried() -> None:
-    interp, be = make([answer([("goto", "depot")]), answer([("observe", "depot")])])
+def test_goto_for_an_observe_target_becomes_observe_without_a_retry() -> None:
+    interp, be = make([answer([("goto", "depot")])])
     plan = run_m(interp, "Kulenin üzerinden geç, sonra depoyu gözlemle.")
-    assert "OBSERVE depot" in be.users[1]
+    rec = interp.last_call
+    assert len(be.users) == 1
+    assert rec is not None
+    assert rec.fixed_verbs == ["goto -> observe depot"]
     assert [g.kind.value for g in plan.subgoals] == ["observe"]
+
+
+def test_only_the_wrong_verb_is_changed_and_only_once() -> None:
+    steps = [("goto", "depot"), ("goto", "bridge"), ("goto", "depot"), ("return", "home")]
+    interp, be = make([answer(steps)])
+    plan = run(interp)
+    assert len(be.users) == 1
+    assert [g.kind.value for g in plan.subgoals] == ["observe", "goto", "goto", "return"]
+
+
+def test_a_finished_observe_step_written_as_goto_is_dropped() -> None:
+    interp, _ = make([answer(FULL), answer([("goto", "depot"), *FULL[1:]])])
+    run(interp)
+    interp.mark_completed_steps([("observe", "depot")])
+    assert [g.kind.value for g in run(interp).subgoals] == ["goto", "return"]
 
 
 def test_goto_before_observe_of_same_target_is_not_a_verb_error() -> None:

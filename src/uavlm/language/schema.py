@@ -1,7 +1,7 @@
 import json
 import math
 import re
-from typing import Final, Literal, Self
+from typing import Any, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -61,6 +61,17 @@ class VlmOutput(BaseModel):
     subgoals: list[VlmSubGoal]
     claims: list[VlmClaim]
     uncertainties: list[str] = Field(default_factory=list)
+
+
+def decoding_schema() -> dict[str, Any]:
+    """JSON schema for constrained decoding: every field is required and a box has 4 numbers."""
+    schema = VlmOutput.model_json_schema()
+    for node in (schema, *schema["$defs"].values()):
+        if "properties" in node:
+            node["required"] = list(node["properties"])
+    box = schema["$defs"]["VlmClaim"]["properties"]["bbox"]["anyOf"][0]
+    box.update(minItems=_BBOX_LEN, maxItems=_BBOX_LEN)
+    return schema
 
 
 def extract_json_object(text: str) -> str:

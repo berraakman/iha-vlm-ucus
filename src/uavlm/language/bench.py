@@ -18,7 +18,8 @@ from uavlm.grounding.grounder import EvidenceClaimGrounder
 from uavlm.interfaces import MissionCommand, SemanticPlan, VehicleState, WorldMap, WorldObject
 from uavlm.language.backends import DEFAULT_MODEL, OllamaBackend
 from uavlm.language.interpreter import CallRecord, InterpreterConfig, VlmSceneInterpreter
-from uavlm.language.schema import UNKNOWN_OBJECT
+from uavlm.language.schema import UNKNOWN_OBJECT, decoding_schema
+from uavlm.language.second_look import detection_schema
 from uavlm.language.smoke import iou
 from uavlm.perception.coverage import GroundCoverageProjector
 from uavlm.perception.synthetic import (
@@ -420,6 +421,8 @@ class CaseResult:
     phase: str = ""
     expected_phases: list[str] = field(default_factory=list)
     phase_ok: bool | None = None
+    model_phase: str | None = None
+    model_phase_ok: bool | None = None
     claims: list[ClaimRecord] = field(default_factory=list)
     merged_steps: list[str] = field(default_factory=list)
     fixed_phase: str | None = None
@@ -427,6 +430,9 @@ class CaseResult:
     uncertainties: list[str] = field(default_factory=list)
     removed_notes: list[str] = field(default_factory=list)
     dropped_steps: list[str] = field(default_factory=list)
+    fixed_verbs: list[str] = field(default_factory=list)
+    second_look: list[str] = field(default_factory=list)
+    second_look_s: float = 0.0
     flag_ok: bool | None = None
     dropped_claims: list[str] = field(default_factory=list)
     map_notes: list[str] = field(default_factory=list)
@@ -460,6 +466,15 @@ def expected_phases(
     return {"transit", "search"} if dist < NEAR_M else {"transit"}
 
 
+def scored_step(steps: list[str], accepted_orders: list[list[str]]) -> Step | None:
+    """Step the phase is judged against: the plan's own order if accepted, else the main order."""
+    order = steps if steps in accepted_orders else accepted_orders[0]
+    if not order:
+        return None
+    kind, target = order[0].split(" ", 1)
+    return kind, target
+
+
 def _score_visibility(
     res: CaseResult,
     case: BenchCase,
@@ -471,10 +486,17 @@ def _score_visibility(
     in_image = set(view.gt_boxes)
     said = {c.subject: c for c in plan.claims}
     for oid, claim in said.items():
-        if claim.relation == "visible" and oid not in in_image:
+        if claim.relation == "visible" and oid != UNKNOWN_OBJECT and oid not in in_image:
             res.false_visible.append(oid)
         if claim.relation == "visible" and oid in in_image and claim.claim_id in rec.claim_bboxes:
             res.ious[oid] = round(iou(rec.claim_bboxes[claim.claim_id], view.gt_boxes[oid]), 3)
+    unmapped = [view.gt_boxes[i] for i in (EXTRA_ID, DECOY_ID) if i in view.gt_boxes]
+    for claim in plan.claims:
+        box = rec.claim_bboxes.get(claim.claim_id)
+        if claim.subject == UNKNOWN_OBJECT and not any(
+            box is not None and iou(box, true_box) >= _BOX_IOU_LOOSE for true_box in unmapped
+        ):
+            res.false_visible.append(UNKNOWN_OBJECT)
     for oid in clear:
         if (oid != "tower" or oid in said) and (
             said.get(oid) is None or said[oid].relation != "visible"
@@ -573,17 +595,21 @@ def run_case(interp: VlmSceneInterpreter, case: BenchCase, world: WorldMap) -> C
     }
     _score_visibility(res, case, plan, rec, view, clear)
 
-    remaining = [(k, t) for k, t in case.expected if (k, t) not in case.completed]
-    exp = expected_phases(view, world, view.state, remaining[0] if remaining else None)
+    exp = expected_phases(view, world, view.state, scored_step(steps, accepted_orders))
     res.phase = plan.phase
     res.expected_phases = sorted(exp)
     res.phase_ok = (plan.phase in exp) if res.valid else None
+    res.model_phase = rec.model_phase
+    res.model_phase_ok = (rec.model_phase in exp) if res.valid else None
     res.merged_steps = list(rec.merged_steps)
     res.fixed_phase = rec.fixed_phase
     res.dropped_completed = list(rec.dropped_completed)
     res.uncertainties = list(plan.uncertainties)
     res.removed_notes = list(rec.removed_notes)
     res.dropped_steps = list(rec.dropped_steps)
+    res.fixed_verbs = list(rec.fixed_verbs)
+    res.second_look = list(rec.second_look)
+    res.second_look_s = rec.second_look_s
     res.dropped_claims = list(rec.dropped_claims)
     res.map_notes = list(rec.map_notes)
     if case.flag:
@@ -664,6 +690,7 @@ def summarize(results: list[CaseResult]) -> dict[str, object]:
     ious = [v for r in results for v in r.ious.values()]
     cloud = [r for r in results if r.occluded_ok is not None]
     phased = [r for r in results if r.phase_ok is not None]
+    model_phased = [r for r in results if r.model_phase_ok is not None]
     flagged = [r for r in results if r.flag_ok is not None]
     mapped = [r for r in results if r.map_ok is not None]
     judged = [c for r in results for c in r.claims if c["correct"] is not None]
@@ -674,6 +701,11 @@ def summarize(results: list[CaseResult]) -> dict[str, object]:
         "flag_ok": (sum(bool(r.flag_ok) for r in flagged) / len(flagged)) if flagged else None,
         "map_ok": (sum(bool(r.map_ok) for r in mapped) / len(mapped)) if mapped else None,
         "phase_correct": (sum(bool(r.phase_ok) for r in phased) / len(phased)) if phased else None,
+        "model_phase_correct": (
+            (sum(bool(r.model_phase_ok) for r in model_phased) / len(model_phased))
+            if model_phased
+            else None
+        ),
         "claims_judged": len(judged),
         "claims_wrong": len(wrong),
         "conf_mean_right": statistics.mean(right) if right else None,
@@ -723,6 +755,8 @@ def main(argv: list[str] | None = None) -> None:
         help="prompt template in configs/prompts",
     )
     ap.add_argument("--suite", choices=["base", "missions", "wrongmap", "quick"], default="base")
+    ap.add_argument("--schema", action="store_true", help="constrain the answer to the JSON schema")
+    ap.add_argument("--second-look", action="store_true", help="add the map-blind second look")
     ap.add_argument("--limit", type=int, default=None, help="only the first N cases (quick check)")
     args = ap.parse_args(argv)
 
@@ -739,7 +773,9 @@ def main(argv: list[str] | None = None) -> None:
     summaries: dict[str, dict[str, object]] = {}
     for model in args.models:
         interp = VlmSceneInterpreter(
-            OllamaBackend(model), InterpreterConfig(prompt_name=args.prompt)
+            OllamaBackend(model, schema=decoding_schema() if args.schema else None),
+            InterpreterConfig(prompt_name=args.prompt),
+            detector=OllamaBackend(model, schema=detection_schema()) if args.second_look else None,
         )
         interp.interpret(DEFAULT_MISSION, None, make_state(0, 0, 0), world)
         results: list[CaseResult] = []

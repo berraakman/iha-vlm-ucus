@@ -32,12 +32,14 @@ from uavlm.language.prompt import (
 )
 from uavlm.language.schema import (
     UNKNOWN_OBJECT,
+    Phase,
     VlmClaim,
     VlmOutput,
     VlmOutputError,
     VlmSubGoal,
     parse_vlm_output,
 )
+from uavlm.language.second_look import detection_prompt, parse_detections, reconcile
 
 type BBox = tuple[float, float, float, float]
 type Footprint = tuple[tuple[float, float] | None, float | None]
@@ -92,6 +94,8 @@ class InterpreterConfig:
     map_margin: float = 0.05
     corridor_half_width_m: float = 60.0
     corridor_overshoot_m: float = 50.0
+    # Saves time in flight, but an unmapped obstacle far from every target is then not looked for.
+    second_look_only_near_target: bool = False
 
 
 @dataclass(slots=True)
@@ -103,6 +107,10 @@ class CallRecord:
     stale: bool = False
     merged_steps: list[str] = field(default_factory=list)
     fixed_phase: str | None = None
+    model_phase: str | None = None
+    second_look: list[str] = field(default_factory=list)
+    second_look_s: float = 0.0
+    fixed_verbs: list[str] = field(default_factory=list)
     dropped_completed: list[str] = field(default_factory=list)
     removed_notes: list[str] = field(default_factory=list)
     dropped_steps: list[str] = field(default_factory=list)
@@ -116,8 +124,10 @@ class VlmSceneInterpreter:
         self,
         backend: VlmBackend,
         config: InterpreterConfig | None = None,
+        detector: VlmBackend | None = None,
     ) -> None:
         self.backend = backend
+        self.detector = detector
         self.config = InterpreterConfig() if config is None else config
         self._seq = 0
         self._claim_seq = 0
@@ -183,11 +193,52 @@ class VlmSceneInterpreter:
         if output is None:
             record.stale = True
             return self._stale_plan(header, mission, latency, record.errors)
+        if camera is not None and image is not None and self.detector is not None:
+            output = self._look_again(output, image, camera, world, record)
+            latency += record.second_look_s
         output, footprints = self._ground(output, camera, state, world, record)
+        # The checks above still use the model's phase; the plan carries the one derived in code.
+        record.model_phase = output.phase
+        output = output.model_copy(update={"phase": self._derive_phase(output, camera, world)})
         record.output = output
         plan = self._to_plan(output, header, mission, camera, world, latency, record, footprints)
         self._last_plan = plan
         return plan
+
+    def _second_look_due(self, output: VlmOutput, camera: CameraFrame, world: WorldMap) -> bool:
+        if not self.config.second_look_only_near_target:
+            return True
+        targets = (self._resolve(world, g.target) for g in output.subgoals)
+        return any(
+            obj is not None and expected_in_view(obj, camera, self.config.map_margin)
+            for obj in targets
+        )
+
+    def _look_again(
+        self,
+        output: VlmOutput,
+        image: NDArray[np.uint8],
+        camera: CameraFrame,
+        world: WorldMap,
+        record: CallRecord,
+    ) -> VlmOutput:
+        if self.detector is None or not self._second_look_due(output, camera, world):
+            return output
+        try:
+            reply = self.detector.generate(*detection_prompt(), image)
+            record.second_look_s = reply.latency_s
+            found = parse_detections(reply.text)
+        except BackendError as err:
+            record.second_look_s = err.latency_s
+            record.errors.append(f"second look failed: {err}")
+            return output
+        except VlmOutputError as err:
+            record.errors.append(f"second look failed: {err}")
+            return output
+        output, record.second_look = reconcile(
+            output, found, camera, world, self.config.map_shift_min_m
+        )
+        return output
 
     def _run_attempts(
         self,
@@ -232,7 +283,7 @@ class VlmSceneInterpreter:
             output, world, mission_text
         )
         self._check_ids(output, world)
-        self._check_verbs(output, world, mission_text)
+        output, record.fixed_verbs = self._fix_verbs(output, world, mission_text)
         output = self._drop_completed(output, world)
         output = self._merge_redundant_goto(output, world)
         output = self._fix_return_phase(output, steps_dropped=bool(record.dropped_steps))
@@ -278,6 +329,28 @@ class VlmSceneInterpreter:
             update={"claims": kept, "uncertainties": [*output.uncertainties, *notes]}
         )
         return updated, kept_prints
+
+    def _derive_phase(
+        self, output: VlmOutput, camera: CameraFrame | None, world: WorldMap
+    ) -> Phase:
+        if not output.subgoals:
+            return "done"
+        first = output.subgoals[0]
+        if first.kind in ("goto", "return"):
+            return "return" if first.kind == "return" else "transit"
+        target = self._resolve(world, first.target)
+        if camera is None or target is None:
+            return output.phase
+        relations = {
+            c.relation
+            for c in output.claims
+            if c.object != UNKNOWN_OBJECT and self._resolve(world, c.object) is target
+        }
+        if "visible" in relations:
+            return "observe"
+        if "occluded" in relations or expected_in_view(target, camera, self.config.map_margin):
+            return "search"
+        return "transit"
 
     def _map_discrepancy_notes(
         self,
@@ -460,26 +533,26 @@ class VlmSceneInterpreter:
         )
         return updated, dropped, removed
 
-    def _check_verbs(self, output: VlmOutput, world: WorldMap, mission_text: str) -> None:
-        observed = {
+    def _fix_verbs(
+        self, output: VlmOutput, world: WorldMap, mission_text: str
+    ) -> tuple[VlmOutput, list[str]]:
+        """Turn a goto into observe when the mission asks to observe that target."""
+        seen = {
             obj.object_id
             for g in output.subgoals
             if g.kind == "observe" and (obj := self._resolve(world, g.target)) is not None
         }
-        wrong = [
-            obj.object_id
-            for g in output.subgoals
-            if g.kind == "goto"
-            and (obj := self._resolve(world, g.target)) is not None
-            and obj.object_id not in observed
-            and mission_verb(obj, mission_text) == "observe"
-        ]
-        if wrong:
-            msg = (
-                f"the mission asks to OBSERVE {', '.join(wrong)}, not just fly there: "
-                "use kind 'observe' for it and keep the mission's verb for every step"
-            )
-            raise VlmOutputError(msg)
+        steps: list[VlmSubGoal] = []
+        fixed: list[str] = []
+        for goal in output.subgoals:
+            obj = self._resolve(world, goal.target) if goal.kind == "goto" else None
+            if obj is None or obj.object_id in seen or mission_verb(obj, mission_text) != "observe":
+                steps.append(goal)
+                continue
+            seen.add(obj.object_id)
+            fixed.append(f"goto -> observe {obj.object_id}")
+            steps.append(goal.model_copy(update={"kind": "observe"}))
+        return (output.model_copy(update={"subgoals": steps}) if fixed else output), fixed
 
     def _check_mission_steps(self, output: VlmOutput, world: WorldMap, mission_text: str) -> None:
         planned = {

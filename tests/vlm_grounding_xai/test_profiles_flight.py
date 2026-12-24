@@ -167,3 +167,17 @@ def test_old_camera_frame_does_not_start_a_call_on_every_tick() -> None:
         state = make_state(0.0, 0.0, 0.0, t=float(t))
         p.interpret(DEFAULT_MISSION, camera, state, demo_world())
     assert m.calls == 2
+
+
+def test_call_log_keeps_the_answers_that_never_reach_the_mission() -> None:
+    late, _ = make("P1", latency_s=25.0)
+    for t in range(22):
+        tick(late, float(t))
+    first = late.call_log[0]
+    assert first["outcome"] == "too_late"
+    assert first["steps"] == ["observe", "goto", "return"]
+    assert first["replies"]
+    good, _ = make("P1", latency_s=7.5)
+    for t in range(9):
+        tick(good, float(t))
+    assert [c["outcome"] for c in good.call_log] == ["accepted", "unfinished"]

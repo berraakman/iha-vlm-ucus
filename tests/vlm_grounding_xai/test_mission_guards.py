@@ -170,9 +170,9 @@ def test_izle_is_an_observe_verb() -> None:
     depot = demo_world().find("depot")
     assert depot is not None
     assert mission_verb(depot, "Depoyu izle; iş bitince geri dön.") == "observe"
-    be = Scripted([answer([("goto", "depot")]), answer([("observe", "depot")])])
+    be = Scripted([answer([("goto", "depot")])])
     assert kinds(ask(VlmSceneInterpreter(be), "Depoyu izle.")) == ["observe"]
-    assert len(be.users) == 2
+    assert len(be.users) == 1
 
 
 @pytest.mark.parametrize(
