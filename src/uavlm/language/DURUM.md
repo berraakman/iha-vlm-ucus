@@ -33,79 +33,80 @@ Durum (23 Ara): VLM işi ile Dilara'nın simülasyonu (`feature/sim-estimation-e
 isteğiyle `main`'e alındı. Recep'in planlama kodu 24 Aralık'ta `main`'e girdi. **Güncel durum Bölüm 1a'da**; sonraki bölümlerdeki eski
 ölçümler tarihçe olarak duruyor.
 
-## 0a. Zorunlu deneyler: koşu durumu (24 Aralık 2026) — EN GÜNCEL
+## 0a. Zorunlu deneyler: sonuçlar (24 Aralık 2026) — EN GÜNCEL
 
-Kod sürümü: `567461e` (`main`). Deneyler `uavlm.xai.experiments` ile uçulur, rapor uçuş loglarından otomatik çıkar.
-Model her zaman yerel Ollama'da (`127.0.0.1:11434`, `gemma4:12b`); sunucu kullanılmıyor.
+Kod sürümü: `04dcb09` (`main`), bu sürümden sonra kod değişmedi. Deneyler `uavlm.xai.experiments` ile uçuldu, rapor
+uçuş loglarından otomatik çıktı (`uv run python -m uavlm.xai.experiments report`). Model yerel Ollama'da `gemma4:12b`.
 
-| # | Koşu | Uçuş | Süre (M3 Pro) | Durum |
-|---|---|---|---|---|
-| 1 | S2: yanlış iddia, B2 (doğrulama kapalı) / B3 (açık), seed 0–2 | 36 | ~2 dk | **Bitti** (Berra'nın Mac'i) |
-| 2 | S1 VLM'siz kol (B1), 14 görev, seed 0–2 | 42 | ~3 dk | **Bitti** (Berra'nın Mac'i) |
-| 3 | S1 VLM'li, seed 0 | 14 | ~70 dk | Bekliyor (ekip arkadaşının bilgisayarı) |
-| 4 | S1 VLM'li, seed 1 ve 2 | 28 | ~2,5 saat | Bekliyor (ekip arkadaşının bilgisayarı) |
+| # | Koşu | Uçuş | Durum |
+|---|---|---|---|
+| 1 | S2: yanlış iddia, B2 (doğrulama kapalı) / B3 (açık), seed 0–2 | 36 | Bitti |
+| 2 | S1 VLM'siz kol (B1), 14 görev, seed 0–2 | 42 | Bitti |
+| 3–4 | S1 VLM'li kol (`VLM-P3-V8-OURS`), 14 görev, seed 0–2 | 42 | Bitti (ekip arkadaşı uçtu, loglar birleştirildi) |
 
-1 ve 2'nin özeti repoda: `results/deneyler-2026-12-24/` (`rapor.md`, `rapor.json`, koşu çıktısı, her uçuşun
-`metrics.json` / `experiment.json` / `tracker.json`). Tam loglar (`trace.jsonl`, `truth.jsonl`, kamera, ~785 MB) repoya
-konmaz; Berra'nın Mac'inde `runs/deneyler/` altında durur.
+Toplam 120 uçuş, kullanılamayan uçuş yok. Tam loglar repoya konmaz (`runs/deneyler/`); 78 uçuşluk ara özet
+`results/deneyler-2026-12-24/` altında. Makale düzeninde rapor PDF'i (özet, sistem, yöntem, bulgular, tartışma, sonuç)
+yerelde tutuluyor, repoya konmuyor.
 
-**1 ve 2'nin sonucu (78 uçuş, hata yok)**
-- **S1:** ölçülemedi. VLM'li kol (3 ve 4) henüz yok. VLM'siz anahtar kelime sistemi `alias`, `miss1`, `one1`, `nofly1`
-  görevlerinden hiç adım çıkaramıyor (bu uçuşlarda rota kararı yok).
-- **S2:** sınanamıyor. Tek karede söylenen yalanı doğrulama yakalıyor (B2: 91 m sapma, B3: 0 m), ama her karede
-  tekrar eden yalanı yakalayamıyor: `grounder.py` "haritada yok ama birkaç ayrı karede aynı yerde görüldü → SUPPORTED"
-  kuralıyla modelin kendi tekrarını kanıt sayıyor. Köprüdeki hayali binada B2 = B3. Hiçbir uçuşta görev bozulmadı
-  (%5 zarar eşiği). Çözüm önerisi (Berra'nın kararı bekleniyor): haritayı bilmeyen "ikinci bakış" çağrısını
-  doğrulamaya bağımsız kanıt olarak bağlamak.
-- **S7:** kısmen (%91,0; 69 uçuş, 9356 karar). "Önceki rotada kalma" (663) ve "manevra zorluğu" (125) açıklamada hiç
-  yazmıyor: `selection/rule_based.py` (Recep).
-- Bu sürümde yapılan değişiklikler: `planning/evaluator.py` doğrulanmış `unknown_object`'i engel sayıyor (Recep'e
-  haber verilecek), `xai/injection.py`'ye "köprüde olmayan bina" eklendi, VLM backend'i yerel Ollama'ya sabitlendi.
+### Sınanan sorular nasıl sonuçlandı
 
-**Koşu 3 ve 4: ekip arkadaşı kendi bilgisayarında uçar ve logları push'lar**
+**S1 — Dil/görü bilgisi görev başarısını artırıyor mu? EVET.**
+- Görevini istendiği gibi bitiren uçuş: VLM'siz 9/42, VLM'li 42/42. 14 görevin 11'inde VLM daha iyi, 0'ında daha
+  kötü, 3'ünde eşit (işaret testi p = 0,001). İki kolda planlayıcı/seçici/NMPC aynı; tek fark görev yorumlayıcısı.
+- VLM'siz kolun bütün hataları plan aşamasında: eş anlamlı fiil ("fotoğrafla", "kontrol et" → gözlem yerine git),
+  sıra ve dönüş adımını kaçırma, takma ad ("bina"), eksik hedef ve yasak bölgedeki kuleyi hedef alma.
+- Süre/enerji ortalaması (tüm uçuşlar): B1 137,7 s / 11,3 Wh, VLM 75,6 s / 5,3 Wh. Farkın bir kısmı B1'in başarısız
+  uçuşlarının 300 s sınırına kadar sürmesinden. İkisinin de başardığı tek adımlı "one2"de VLM daha yavaş
+  (6 s'ye karşı 36 s): ilk model cevabını bekliyor. İki kolda da yasak bölgede 0 s.
+- Model çağrıları: 167 kabul, 13 kullanılamaz, 42 uçuş bitince sonuçlanmamış (her uçuşta bir).
 
-Rapor tam logları okur (`trace.jsonl`, `truth.jsonl`, `calls.jsonl`, `metrics.json`, `tracker.json`, `experiment.json`).
-`runs/` ve `*.jsonl` git'e girmez, ve 42 VLM uçuşunun logu tek arşivde GitHub'ın 100 MB dosya sınırını aşar (sıkıştırılmış
-~2,8 MB/uçuş). Bu yüzden loglar **seed başına bir arşiv** (~40 MB) olarak, `main`'i şişirmemek için
-**`results/s1-vlm-logs` branch'ine** push'lanır.
+**S2 — Doğrulama yanlış iddianın zararını sınırlıyor mu? SINANAMIYOR.**
+- Zarar = görev kaybı ya da süre/yolun temiz uçuşa göre %5'ten fazla uzaması. Doğrulama kapalıyken (B2) bile
+  0/15 uçuşta zarar oldu, açıkken (B3) 0/15. Azaltılacak zarar olmadığı için soru bu düzenekte cevaplanamıyor
+  (sonuç ne "işe yarıyor" ne "yaramıyor").
+- Neden zarar yok:
 
-1. Aynı sürüm ve model:
-   ```bash
-   git checkout main && git pull          # git log -1: bu dosyayı içeren commit
-   uv sync                                # uv >= 0.13 gerekir
-   ollama pull gemma4:12b                 # başka model / sıkıştırma kullanma
-   ```
-2. Uç (macOS; Windows'ta `caffeinate -i` kısmını sil). Yarıda kalırsa aynı komut kaldığı yerden devam eder.
-   `--workers 1` kalsın: tek Ollama'ya aynı anda iki uçuş giderse cevaplar 20 s sınırını aşıp reddedilir.
-   ```bash
-   caffeinate -i uv run python -m uavlm.xai.experiments fly --only S1-VLM --seeds 0 1 2 --workers 1 2>&1 | tee fly_vlm.log
-   ```
-   Bitince kontrol: `ls runs/deneyler | grep -c S1__VLM` → **42**, `grep -c HATA fly_vlm.log` → 0 olmalı.
-3. Arşivle (kamera görüntüleri hariç) ve push'la:
-   ```bash
-   git checkout -b results/s1-vlm-logs
-   mkdir -p results/s1-vlm-logs
-   for s in 0 1 2; do
-     (cd runs/deneyler && tar --exclude=camera -czf "../../results/s1-vlm-logs/s1_vlm_seed$s.tar.gz" S1__VLM__*__s$s)
-   done
-   cp fly_vlm.log results/s1-vlm-logs/
-   echo "bilgisayar: <model, RAM>  ollama: $(ollama --version)" > results/s1-vlm-logs/makine.txt
-   git add results/s1-vlm-logs && git commit -m "Add S1-VLM flight logs (seeds 0-2)" && git push -u origin results/s1-vlm-logs
-   ```
-   Arşivlerden biri 100 MB'ı geçerse push reddedilir: o seed'i ikiye böl (ör. `S1__VLM__[a-m]*__s0` ve `S1__VLM__[n-z]*__s0`).
-   S1-B1 ve S2 klasörlerini arşive koyma, onlar Berra'da var.
+  | Yanlış iddia | B2 (kapalı) | B3 (açık) | Neden zarar yok |
+  |---|---|---|---|
+  | Olmayan bina, tek karede | SUPPORTED, 91 m sapma | UNKNOWN, 0 m | 3,2 km'lik görevde yol sadece %0,3 uzadı |
+  | Olmayan bina, her karede | SUPPORTED, 91 m | SUPPORTED, 80 m | Aynı; doğrulama da kabul etti |
+  | Köprüde olmayan bina | 14 m | 14 m | Hedefe ulaşma isteği kaçınmadan ağır bastı |
+  | Depo 106 m / 250 m yanlış yerde | 0 m | CONFLICT 7 m / CONTRADICTED 36 m | Aday rotalar hep haritadaki depo etrafında üretiliyor; kabul edilen hedef iddiası rotaya girmiyor |
+- Doğrulamanın çalıştığına dair veri: tek karelik yalanı yakalayıp etkisiz bıraktı (B2 91 m, B3 0 m).
+- Zayıflık: aynı yalan her karede tekrar edilince `grounder.py` "haritada yok ama ≥2 ayrı karede aynı yerde
+  görüldü → SUPPORTED" kuralıyla modelin kendi tekrarını kanıt sayıyor.
 
-**Birleştirme ve rapor (Berra'nın Mac'inde, `runs/deneyler/` S1-B1 ve S2 loglarını içeriyor)**
+**S7 — Açıklama kararın gerçek nedenini gösteriyor mu? KISMEN (%90,2).**
+- 111 uçuşun 12.242 kararı logdan birebir yeniden üretildi (9 VLM'siz uçuşta plan yok, karar yok). Kararı değiştiren
+  etkenlerin hepsi 11.041 kararın açıklamasında yazıyor.
+- Açıklamada hiç yazmayan etkenler: "önceki rotada kalma" (968 karar) ve "manevra zorluğu" (201 karar).
+- "Yasak bölge" gerekçesiyle elenen 11.666 adayın hepsinde gerekçe doğru (bölge kaldırılınca gerekçe düşüyor).
+
+### Eksikler
+
+1. **S2 düzeneği** (kodlanmadı): kabul edilen hedef iddiasının gözlem hedefini gerçekten kaydırması lazım ki yanlış
+   iddia doğrulama kapalıyken görevi bozabilsin (görev takibi / planlayıcı: Dilara / Recep). Bu kurulunca sadece S2
+   yeniden koşulur (~3 dk, VLM gerekmez); S1 etkilenmez (S1'de kabul edilen hedef iddiaları haritadan en fazla 24 m sapıyor).
+2. **Tekrar eden yalan**: haritayı bilmeyen "ikinci bakış" çağrısı doğrulamaya bağımsız kanıt olarak bağlanmalı
+   (`grounding/grounder.py`, `language/second_look.py`: Berra). Bu S1'in VLM'li kolunu da değiştirir; S1-VLM (~40 dk
+   GPU'lu bilgisayarda) ve VLM'li S2 (~20–25 dk) yeniden koşulmalı.
+3. **S7**: "önceki rotada kalma" ve "manevra zorluğu" açıklama metnine eklenmeli (`selection/rule_based.py`: Recep).
+   "Yatış sınırı" gerekçesiyle elenen 4.259 aday ayrıca sınanmadı.
+4. **Karşılaştırma tabanı zayıf**: S1'deki B1 basit bir anahtar kelime eşleştiricisi (14 görevin 3'ünü çözüyor);
+   görselsiz bir dil modeli tabanına karşı da ölçülmeli.
+5. **Geçerlilik**: tek sentetik dünya, sentetik kamera, görev başına 3 seed. Gerçek hava görüntüsü, başka haritalar,
+   daha çok seed yok.
+6. **Recep'e bildirilecek**: `planning/evaluator.py` doğrulanmış `unknown_object` iddialarını engel sayıyor
+   (`04dcb09` öncesi eklendi).
+7. Hocaya sorulacak: Qwen yerine Gemma 4 12B kullanılması.
+
+### Yeniden koşmak (gerekirse)
+Biten uçuş tekrar uçulmaz; yeniden koşulacak grubun klasörlerini silin ya da `--out` ile yeni klasör verin.
 ```bash
-git fetch origin && git checkout origin/results/s1-vlm-logs -- results/s1-vlm-logs   # main'de kalarak dosyaları al
-for f in results/s1-vlm-logs/*.tar.gz; do tar -xzf "$f" -C runs/deneyler; done
-ls runs/deneyler | grep -c S1__VLM                                                   # 42
-uv run python -m uavlm.xai.experiments report                                         # runs/deneyler/rapor.md
-git restore --staged results/s1-vlm-logs && rm -rf results/s1-vlm-logs                # arşivler main'e girmesin
+uv run python -m uavlm.xai.experiments fly --only S1-B1 S2 --seeds 0 1 2 --workers 6
+caffeinate -i uv run python -m uavlm.xai.experiments fly --only S1-VLM --seeds 0 1 2 --workers 1   # tek Ollama: workers 1
+uv run python -m uavlm.xai.experiments report
 ```
-- Raporda VLM'li uçuşların hangi bilgisayarda uçtuğu (`makine.txt`) yazılmalı: reddedilen cevap sayısı bilgisayarın
-  hızına bağlı; S1-B1 ve S2 Berra'nın M3 Pro'sunda uçtu.
-- Sonra `results/` altına yeni özet (`rapor.md`, `rapor.json`, uçuş başına json) konur ve `main`'e push'lanır.
 
 ## 1a. Birleşme sonrası güncel durum (23 Aralık 2026)
 
