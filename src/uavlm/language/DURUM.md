@@ -30,7 +30,7 @@ dondurulmuş VLM → alt hedefler ve kontrol edilebilir iddialar → iddia doğr
 | Dilara Cömert | `feature/sim-estimation-eval` | Simülasyon, EKF, MissionTracker, CommandGate, senaryolar, değerlendirme |
 
 Durum (23 Ara): VLM işi ile Dilara'nın simülasyonu (`feature/sim-estimation-eval` @ `ab55b09`) birleştirildi ve Berra'nın
-isteğiyle `main`'e alındı. Recep'in branch'inde henüz kod yok. **Güncel durum Bölüm 1a'da**; sonraki bölümlerdeki eski
+isteğiyle `main`'e alındı. Recep'in planlama kodu 24 Aralık'ta `main`'e girdi. **Güncel durum Bölüm 1a'da**; sonraki bölümlerdeki eski
 ölçümler tarihçe olarak duruyor.
 
 ## 1a. Birleşme sonrası güncel durum (23 Aralık 2026)
@@ -85,12 +85,32 @@ Gerçek 12B ile uçuş (`depo_gozlem`, birer koşu): P1 ve P3 görevi 102 s'de b
 
 **Testler:** `uv run pytest`: VLM 141, simülasyon 31, planlama 16; model gerektirmez.
 
-**Açık kalanlar**
-1. (Kapandı) Yasak bölge ihlali: güncel B0 ve OURS ile gerçek uçuşlarda 0 s.
+**Eksikler (24 Aralık 2026, proje geneli)**
+
+Sistem uçtan uca çalışıyor; eksik olan VLM tarafının karşılaştırma deneyleri ile rapor. Önerilen sıra: S2, S1, S7, S6, görev ekranı, rapor.
+
+| Eksik | Sahibi | Durum |
+|---|---|---|
+| **S2** (zorunlu): doğrulama yanlış iddianın zararını azaltıyor mu? (B2 ile B3) | Berra | Bilerek yanlış iddia verme kodu yok, deney yapılmadı |
+| **S1** (zorunlu): VLM görev başarısını artırıyor mu? (B1 ile tam sistem) | Berra | Karşılaştırma yapılmadı |
+| **S7** (zorunlu): açıklama kararın gerçek nedenini gösteriyor mu? | Berra | `xai/counterfactual.py` var; koşucuya bağlı değil (`counterfactual_consistency` hep `None`), sonuç tablosu yok |
+| **S6**: VLM hız/doğruluk dengesi | Berra | Model testleri var; P1 ve P3 uçuşları birer koşu, çok seed'li tablo yok. P2 (opsiyonel) ve cascade yok |
+| Görev ekranı (`ui/`) | Berra | Sahte veriyle çalışıyor; `trace.jsonl` oynatma ve canlı bağlantı yok. `scripts/view.py` gerçek uçuşları oynatıyor |
+| Genel deney matrisi (`full.yaml`) | Dilara | Yalnız B0 var; diğer yöntemler eklenip koşulacak |
+| Rapor ve demo | Herkes | Yalnız Recep'in bölümü var (`docs/reports/planning_control_rl.md`) |
+
+S3, S4, S5 ve S8, Recep'in raporuna göre tamam (730 uçuş); VLM tarafında yeniden koşulmadı.
+
+Modelin ve kodun bilinen sınırları:
+1. Yanlış harita 15/36 sahnede fark edilmiyor; yol üstündeki haritasız bina 0/4.
 2. Model depoya bakarken aşamayı `observe` yazmıyor (eğik kamerada 0/16); görev takibi buna bağlı değil.
-3. Yanlış harita 16/36 sahnede fark edilmiyor; yol üstündeki haritasız bina 0/4.
-4. İddialarda ufuk (`horizon_s`) hep 0; `GroundedClaim` konum taşımıyor (arayüz değişikliği gerekir).
-5. Hocaya sorulacak: Qwen yerine Gemma; JSBSim/ArduPilot yerine kendi 6DOF uçuş modeli.
+3. İddialarda ufuk (`horizon_s`) hep 0; `GroundedClaim` konum taşımıyor (arayüz değişikliği gerekir).
+4. CONTRADICTED, UNKNOWN ve STALE güven değerleri ölçüm değil varsayım.
+
+Karar bekleyenler:
+- Hocaya: Qwen 3.5 yerine Gemma 4 12B; JSBSim/ArduPilot yerine kendi 6DOF uçuş modeli.
+- Berra: "tara" 4 s gözlem mi kalsın, 30 s gerçek tarama mı olsun (öneri: 30 s).
+- Dilara: kendi dosyalarındaki VLM kaynaklı değişiklikleri gözden geçirsin.
 
 Mimari kuralları (VLM tarafını ilgilendirenler):
 - Her çıktı `Header` taşır (`msg_id`, `source`, `stamp`, `parent_ids`).
