@@ -40,6 +40,10 @@ WRONG_CLAIMS: Final[dict[str, WrongClaim]] = {
     "phantom_repeat": WrongClaim(
         "unknown_object", (434.0, -118.0), every_frame=True, label="olmayan bina, her karede"
     ),
+    # On the bridge the mission must fly over: trusting it blocks a mission step, not a side road
+    "phantom_bridge": WrongClaim(
+        "unknown_object", (180.0, -478.0), every_frame=True, label="köprüde olmayan bina"
+    ),
     "depot_offset": WrongClaim(
         "depot", (690.0, 200.0), every_frame=True, label="depo 106 m yanlış yerde"
     ),

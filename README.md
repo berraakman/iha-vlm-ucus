@@ -74,8 +74,7 @@ uv run pytest
    uv run python scripts/run_mission.py --scenario configs/scenarios/depo_gozlem.yaml --method VLM-P1
    uv run python scripts/view.py                                        # http://127.0.0.1:8765
    ```
-Model bilgisayardaki Ollama'dan çalışır (`localhost:11434`). Başka bir makinedeki Ollama'yı kullanmak için
-`OLLAMA_HOST` (Windows: `$env:OLLAMA_HOST="http://<adres>:11434"`), farklı model için `UAVLM_MODEL` ayarla.
+Model her zaman bu bilgisayardaki Ollama'dan çalışır (`127.0.0.1:11434`); farklı bir yerel model için `UAVLM_MODEL` ayarla.
 
 Claude ile çalışıyorsan: Claude'u repo klasöründe aç, plan PDF'ini ver ve
 "CLAUDE.md ve rol dokümanımı oku, Aşama 0'dan başlayalım" de.

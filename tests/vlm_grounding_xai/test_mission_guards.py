@@ -200,12 +200,12 @@ def test_wrong_extra_step_keeps_the_old_note_once() -> None:
     assert plan.uncertainties == ("köprü görevde geçmiyor; adım çıkarıldı.",)
 
 
-@pytest.mark.parametrize("num_ctx", [None, 16384])
-def test_num_ctx_is_sent_only_when_set(num_ctx: int | None) -> None:
+def test_backend_always_uses_the_local_ollama(monkeypatch: pytest.MonkeyPatch) -> None:
     pytest.importorskip("ollama")
-    options = OllamaBackend("m", num_ctx=num_ctx)._options
-    assert options.get("num_ctx") == num_ctx
-    assert ("num_ctx" in options) == (num_ctx is not None)
+    monkeypatch.setenv("OLLAMA_HOST", "http://10.0.0.1:11434")
+    backend = OllamaBackend("m")
+    assert "127.0.0.1:11434" in str(backend._client._client.base_url)
+    assert "num_ctx" not in backend._options
 
 
 @pytest.mark.parametrize(

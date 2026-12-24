@@ -9,9 +9,10 @@ import ollama
 from numpy.typing import NDArray
 from PIL import Image
 
-# Local Ollama by default; UAVLM_MODEL and OLLAMA_HOST select another model or machine.
+# The model runs on this computer's Ollama; UAVLM_MODEL selects another local model.
 DEFAULT_MODEL: Final[str] = os.environ.get("UAVLM_MODEL") or "gemma4:12b"
 
+LOCAL_OLLAMA: Final[str] = "http://127.0.0.1:11434"  # fixed, so a leftover OLLAMA_HOST is ignored
 _RGB_NDIM: Final[int] = 3
 _RGB_CHANNELS: Final[int] = 3
 
@@ -50,9 +51,7 @@ class OllamaBackend:
     def __init__(
         self,
         model: str,
-        host: str | None = None,
         temperature: float = 0.0,
-        num_ctx: int | None = None,
         *,
         think: bool = False,
         timeout_s: float = 120.0,
@@ -60,14 +59,11 @@ class OllamaBackend:
         schema: dict[str, Any] | None = None,
     ) -> None:
         self.model = model
-        self._client = ollama.Client(host=host, timeout=timeout_s)
+        self._client = ollama.Client(host=LOCAL_OLLAMA, timeout=timeout_s)
         self._options: dict[str, float] = {
             "temperature": temperature,
             "num_predict": max_tokens,
         }
-        # Only set num_ctx when requested; changing it forces a shared server to reload the model.
-        if num_ctx is not None:
-            self._options["num_ctx"] = num_ctx
         self._think = think
         self._schema = schema
 

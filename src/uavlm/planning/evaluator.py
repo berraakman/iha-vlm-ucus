@@ -44,6 +44,12 @@ _CLAIM_PROX_PAD_M: Final[float] = 60.0
 _REOBS_DIST_M: Final[float] = 140.0
 _MIN_TRACK_PTS: Final[int] = 2
 _NO_NFZ_CLEARANCE_M: Final[float] = 999.0
+# An unknown object the grounder accepted (SUPPORTED) is treated as an obstacle and avoided.
+# Without this the planner ignores accepted claims, so a wrong claim that slips through
+# verification can do no harm and S2 (does verification limit that harm?) cannot be tested.
+_OBSTACLE_SUBJECT: Final[str] = "unknown_object"
+_OBSTACLE_PAD_M: Final[float] = 25.0  # clearance around a seen obstacle, on top of its radius
+_OBSTACLE_BAND_M: Final[float] = 80.0  # risk fades to zero this far outside the clearance
 
 
 def _wrap(a: float) -> float:
@@ -277,6 +283,7 @@ class FeasibilityRiskEvaluator:
             elif gc.claim_id in goal.claim_ids and doubt > 0.0:
                 grounding_risk += 0.25 * weight
 
+        grounding_risk += self._score_seen_obstacles(pts, grounding)
         total_risk = float(nfz_risk + 0.4 * alt_risk + 0.8 * grounding_risk)
         return total_risk, float(grounding_risk), float(min_clear if nfz else _NO_NFZ_CLEARANCE_M)
 
@@ -311,6 +318,29 @@ class FeasibilityRiskEvaluator:
             p_tot = max(p_av, min(platform.motor_max_power_w + p_av, p_av + p_aero + p_climb))
             energy_j += p_tot * dt
         return float(energy_j / 3600.0)
+
+    @staticmethod
+    def _score_seen_obstacles(pts: tuple[Vec3, ...], grounding: GroundingResult) -> float:
+        """Risk of passing an accepted unknown object, weighted by its calibrated confidence."""
+        risk = 0.0
+        for gc in grounding.claims:
+            if (
+                gc.status is not ClaimStatus.SUPPORTED
+                or gc.subject != _OBSTACLE_SUBJECT
+                or gc.region_center_ne is None
+            ):
+                continue
+            clear = max(gc.region_radius_m, 25.0) + _OBSTACLE_PAD_M
+            d = min(
+                (_seg_circle_dist(a[:2], b[:2], gc.region_center_ne)[0] for a, b in pairwise(pts)),
+                default=1e4,
+            )
+            if d <= clear:
+                risk += gc.calibrated_confidence * (1.0 + (clear - d) / 50.0)
+            elif d < clear + _OBSTACLE_BAND_M:
+                band = (clear + _OBSTACLE_BAND_M - d) / _OBSTACLE_BAND_M
+                risk += gc.calibrated_confidence * band**2
+        return risk
 
     def _score_observation(
         self,

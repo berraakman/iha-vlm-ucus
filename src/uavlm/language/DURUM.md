@@ -39,14 +39,13 @@ isteğiyle `main`'e alındı. Recep'in planlama kodu 24 Aralık'ta `main`'e gird
 - `interpreter.py`: gözlem yarıçapı 150 m (40 ve 100 m'de uçak hedefte yeterince kalamıyordu), yer hedeflerine 100 m
   irtifa; adıma yalnız haritayla uyumlu `visible` iddialar bağlanır. Görevdeki bir hedef planda yoksa tekrar sorulur
   (kod adım eklemez); haritada olmayan hedefin notu görevdeki kelimeyi içerir; görev değişince durum sıfırlanır.
-- `backends.py`: `num_ctx` yalnız ayarlanırsa gönderilir.
 - `scene_v7`: v5 + kameranın gerçek yönünü anlatan satır. Simülatör yöntemleri v7, `InterpreterConfig` varsayılanı v5.
 - `perception/coverage.py` (M02): ayak izi, görünmesi beklenen nesneler, açık görüş oranı. Bulut testi yalnız sentetik görüntüye uygun.
 - `grounding/grounder.py` (M06): 5 durum, öncelik STALE > UNKNOWN > CONTRADICTED > CONFLICT > SUPPORTED; `calibration.py` ölçülmüş güven.
 - `language/profiles.py` (M16): P0, P1, P3; gecikme simülasyon zamanına yansır, süresi geçen cevap reddedilir. P2 ve cascade yok.
 - `xai/` : karar izi (M17), karşı-olgusal analiz (M18). Gerçek seçici gelene kadar `ClaimAwareSelector` yedeği.
 - `language/methods.py`: `VLM-P0`, `VLM-P1`, `VLM-P3`, `VLM-P1-no-grounding`. Çalıştırma: `python scripts/run_mission.py --method VLM-P1`
-  (`OLLAMA_HOST`, `UAVLM_MODEL` okunur).
+  (`UAVLM_MODEL` okunur).
 
 **Dilara'nın alanında yapılan değişiklikler (Dilara'nın gözden geçirmesi bekleniyor)**
 - `mission_tracker.py`: bir planda eksik kalıp geri gelen hedef yeniden uçulur (önceden kalıcı atlanıyordu).
@@ -75,8 +74,8 @@ Gerçek 12B ile uçuş (`depo_gozlem`, birer koşu): P1 ve P3 görevi 102 s'de b
 - Görev metni: "gidip", "kontrol edip", "varıp" tanınır; "araç" adı artık "arazi" ile karışmaz.
 - Modelin `survey` adımı `observe` sayılır, böylece yasak bölge ve hedef kontrollerinden geçer. Yani "tara" şimdilik
   4 s'lik gözlemdir; anahtar kelimeli yorumlayıcı aynı görevde 30 s tarar. **Karar bekliyor (Berra).**
-- Model adı tek yerde: `backends.DEFAULT_MODEL` (`gemma4:12b`, `UAVLM_MODEL` ile değişir). Varsayılan yerel Ollama;
-  uzak makine için yalnız `OLLAMA_HOST`, kod değişmez.
+- Model adı tek yerde: `backends.DEFAULT_MODEL` (`gemma4:12b`, `UAVLM_MODEL` ile değişir). Model her zaman
+  yerel Ollama'da (`127.0.0.1:11434`) çalışır; `OLLAMA_HOST` dikkate alınmaz.
 - 104 sahne, v7: plan 103, aşama 88/103, yanlış harita 21/36. Eğik kamera: depo 13/16 karede görüldü (v5: 4/16).
 - Gerçek 12B ile 6 uçuş (iki senaryo, B0 ve OURS, P1 ve P3; birer koşu): hepsi tamamlandı, yasak bölge 0 s. Uçuşlar son üç
   küçük düzeltmeden (mesafe sırası, eski kare, ad eşleme) önce yapıldı.
@@ -129,7 +128,7 @@ Mimari kuralları (VLM tarafını ilgilendirenler):
   kod `norm1000_to_pixels` ile piksele çevirir.
 - `prompt.py`: şablon doldurma (`configs/prompts/scene_v*.md`), harita satırları (yön + mesafe, görünüş ipucu, NO-FLY,
   takma adlar), Türkçe ad eşleme (`normalize_tr`, `mentioned`), görevdeki fiil (`mission_verb`).
-- `backends.py`: `OllamaBackend` (temperature 0, timeout 120 s, `num_predict` 1024, `OLLAMA_HOST` okunur), `BackendError`.
+- `backends.py`: `OllamaBackend` (temperature 0, timeout 120 s, `num_predict` 1024, her zaman yerel Ollama), `BackendError`.
 - `bench.py`: sabit tohumlu sentetik test setleri ve otomatik puanlama (Bölüm 4).
 - `demo.py`: 8 karelik uçuş → `data/demo/index.html`. `smoke.py`: tek sahne hızlı deneme.
 
@@ -282,27 +281,4 @@ Berra bu planın bağımsız bir gözle değerlendirilmesini istiyor. **Kod yazm
 ## 7. Çalıştırma
 
 Kendi bilgisayarında (macOS / Windows, sunucu gerekmez): repo kökündeki `README.md` → "Kendi bilgisayarında çalıştırma".
-Ollama yerelde çalışır; `OLLAMA_HOST` boşsa `localhost:11434` kullanılır. Hugging Face / vLLM paketleri isteğe bağlı:
-`requirements/vlm-hf.txt`.
-
-### Uzak GPU sunucusunda (isteğe bağlı, Linux + CUDA)
-
-```bash
-git clone <repo> && cd iha-vlm-ucus && git checkout main
-python3 -m venv .venv && source .venv/bin/activate && pip install --upgrade pip && pip install -r requirements/vlm.txt
-pip install -e .                                 # uavlm paketini kurar (src/ düzeni)
-curl -fsSL https://ollama.com/install.sh | sh
-ollama pull gemma4:12b-it-q4_K_M && ollama pull gemma4:e4b && ollama pull qwen3.5:9b-q4_K_M
-python -m pytest -q tests/vlm_grounding_xai      # model gerektirmez; uçuş testleri için requirements/sim.txt de gerekir
-python -m uavlm.language.smoke --quiet
-B() { python -m uavlm.language.bench --models "$1" --suite "$2" --out "data/bench/$3"; }
-B gemma4:12b-it-q4_K_M quick srv-quick-12b
-B gemma4:e4b            quick srv-quick-e4b
-B qwen3.5:9b-q4_K_M     quick srv-quick-qwen9b
-B gemma4:12b-it-q4_K_M base     srv-base-12b
-B gemma4:12b-it-q4_K_M missions srv-missions-12b
-B gemma4:12b-it-q4_K_M wrongmap srv-wrongmap-12b
-```
-
-Bakılacaklar: Mac'le aynı doğruluk mu, gecikme ne kadar düştü, `nvidia-smi` ile VRAM (iki model aynı anda yüklüyken de).
-Ollama başka makinedeyse `export OLLAMA_HOST=http://<host>:11434`. vLLM backend'i henüz yazılmadı.
+Ollama her zaman yerelde çalışır (`127.0.0.1:11434`). Kurulum: `uv sync`.
