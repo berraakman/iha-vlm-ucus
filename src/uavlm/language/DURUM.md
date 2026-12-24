@@ -42,7 +42,7 @@ Model her zaman yerel Ollama'da (`127.0.0.1:11434`, `gemma4:12b`); sunucu kullan
 |---|---|---|---|---|
 | 1 | S2: yanlış iddia, B2 (doğrulama kapalı) / B3 (açık), seed 0–2 | 36 | ~2 dk | **Bitti** (Berra'nın Mac'i) |
 | 2 | S1 VLM'siz kol (B1), 14 görev, seed 0–2 | 42 | ~3 dk | **Bitti** (Berra'nın Mac'i) |
-| 3 | S1 VLM'li, seed 0 | 14 | ~70 dk | Bekliyor (Berra'nın Mac'i) |
+| 3 | S1 VLM'li, seed 0 | 14 | ~70 dk | Bekliyor (ekip arkadaşının bilgisayarı) |
 | 4 | S1 VLM'li, seed 1 ve 2 | 28 | ~2,5 saat | Bekliyor (ekip arkadaşının bilgisayarı) |
 
 1 ve 2'nin özeti repoda: `results/deneyler-2026-12-24/` (`rapor.md`, `rapor.json`, koşu çıktısı, her uçuşun
@@ -62,23 +62,50 @@ konmaz; Berra'nın Mac'inde `runs/deneyler/` altında durur.
 - Bu sürümde yapılan değişiklikler: `planning/evaluator.py` doğrulanmış `unknown_object`'i engel sayıyor (Recep'e
   haber verilecek), `xai/injection.py`'ye "köprüde olmayan bina" eklendi, VLM backend'i yerel Ollama'ya sabitlendi.
 
-**Koşu 4'ü kendi bilgisayarında koşacak ekip arkadaşı için**
-1. Aynı sürüm şart: `git pull` → `git log -1` çıktısı `567461e` (veya bu dosyanın commit'i) olmalı.
-2. Kurulum: [uv](https://docs.astral.sh/uv/) ≥ 0.13 ve [Ollama](https://ollama.com/download), sonra `uv sync` ve
-   `ollama pull gemma4:12b` (başka model veya sıkıştırma kullanma).
-3. Koş (macOS; Windows'ta `caffeinate -i` kısmını sil). Yarıda kalırsa aynı komut kaldığı yerden devam eder:
-   ```bash
-   caffeinate -i uv run python -m uavlm.xai.experiments fly --only S1-VLM --seeds 1 2 --workers 1 2>&1 | tee fly_vlm.log
-   ```
-   `--workers 1` kalsın: tek Ollama'ya aynı anda iki uçuş giderse cevaplar 20 s sınırını aşıp reddedilir.
-4. Gönder: `runs/deneyler/S1__VLM__*` klasörleri (`camera/` alt klasörleri çıkarılabilir) + `fly_vlm.log` +
-   bilgisayar modeli (ör. "M2, 16 GB"). S1-B1 ve S2 klasörlerini gönderme, onlar zaten var.
+**Koşu 3 ve 4: ekip arkadaşı kendi bilgisayarında uçar ve logları push'lar**
 
-**Birleştirme ve rapor (Berra'nın Mac'inde)**
-- Gelen `S1__VLM__*` klasörlerini `runs/deneyler/` içine kopyala, sonra
-  `uv run python -m uavlm.xai.experiments report` → `runs/deneyler/rapor.md`.
-- Raporda hangi uçuşun hangi bilgisayarda uçtuğu yazılmalı: reddedilen cevap sayısı bilgisayarın hızına bağlı.
-- Sonra `results/` altındaki özet güncellenir.
+Rapor tam logları okur (`trace.jsonl`, `truth.jsonl`, `calls.jsonl`, `metrics.json`, `tracker.json`, `experiment.json`).
+`runs/` ve `*.jsonl` git'e girmez, ve 42 VLM uçuşunun logu tek arşivde GitHub'ın 100 MB dosya sınırını aşar (sıkıştırılmış
+~2,8 MB/uçuş). Bu yüzden loglar **seed başına bir arşiv** (~40 MB) olarak, `main`'i şişirmemek için
+**`results/s1-vlm-logs` branch'ine** push'lanır.
+
+1. Aynı sürüm ve model:
+   ```bash
+   git checkout main && git pull          # git log -1: bu dosyayı içeren commit
+   uv sync                                # uv >= 0.13 gerekir
+   ollama pull gemma4:12b                 # başka model / sıkıştırma kullanma
+   ```
+2. Uç (macOS; Windows'ta `caffeinate -i` kısmını sil). Yarıda kalırsa aynı komut kaldığı yerden devam eder.
+   `--workers 1` kalsın: tek Ollama'ya aynı anda iki uçuş giderse cevaplar 20 s sınırını aşıp reddedilir.
+   ```bash
+   caffeinate -i uv run python -m uavlm.xai.experiments fly --only S1-VLM --seeds 0 1 2 --workers 1 2>&1 | tee fly_vlm.log
+   ```
+   Bitince kontrol: `ls runs/deneyler | grep -c S1__VLM` → **42**, `grep -c HATA fly_vlm.log` → 0 olmalı.
+3. Arşivle (kamera görüntüleri hariç) ve push'la:
+   ```bash
+   git checkout -b results/s1-vlm-logs
+   mkdir -p results/s1-vlm-logs
+   for s in 0 1 2; do
+     (cd runs/deneyler && tar --exclude=camera -czf "../../results/s1-vlm-logs/s1_vlm_seed$s.tar.gz" S1__VLM__*__s$s)
+   done
+   cp fly_vlm.log results/s1-vlm-logs/
+   echo "bilgisayar: <model, RAM>  ollama: $(ollama --version)" > results/s1-vlm-logs/makine.txt
+   git add results/s1-vlm-logs && git commit -m "Add S1-VLM flight logs (seeds 0-2)" && git push -u origin results/s1-vlm-logs
+   ```
+   Arşivlerden biri 100 MB'ı geçerse push reddedilir: o seed'i ikiye böl (ör. `S1__VLM__[a-m]*__s0` ve `S1__VLM__[n-z]*__s0`).
+   S1-B1 ve S2 klasörlerini arşive koyma, onlar Berra'da var.
+
+**Birleştirme ve rapor (Berra'nın Mac'inde, `runs/deneyler/` S1-B1 ve S2 loglarını içeriyor)**
+```bash
+git fetch origin && git checkout origin/results/s1-vlm-logs -- results/s1-vlm-logs   # main'de kalarak dosyaları al
+for f in results/s1-vlm-logs/*.tar.gz; do tar -xzf "$f" -C runs/deneyler; done
+ls runs/deneyler | grep -c S1__VLM                                                   # 42
+uv run python -m uavlm.xai.experiments report                                         # runs/deneyler/rapor.md
+git restore --staged results/s1-vlm-logs && rm -rf results/s1-vlm-logs                # arşivler main'e girmesin
+```
+- Raporda VLM'li uçuşların hangi bilgisayarda uçtuğu (`makine.txt`) yazılmalı: reddedilen cevap sayısı bilgisayarın
+  hızına bağlı; S1-B1 ve S2 Berra'nın M3 Pro'sunda uçtu.
+- Sonra `results/` altına yeni özet (`rapor.md`, `rapor.json`, uçuş başına json) konur ve `main`'e push'lanır.
 
 ## 1a. Birleşme sonrası güncel durum (23 Aralık 2026)
 
