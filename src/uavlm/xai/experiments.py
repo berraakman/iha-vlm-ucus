@@ -33,14 +33,21 @@ from uavlm.sim.config import (
     load_scenario,
     load_sim_config,
 )
-from uavlm.xai.injection import WRONG_CLAIMS, TrustingClaimGrounder, WrongClaimInterpreter
+from uavlm.xai.injection import (
+    WRONG_CLAIMS,
+    RememberingGrounder,
+    RetargetingInterpreter,
+    RetargetMemory,
+    TrustingClaimGrounder,
+    WrongClaimInterpreter,
+)
 from uavlm.xai.report import write_report
 
 PLANNER: Final[str] = "OURS-nmpc"
 FULL_SYSTEM: Final[str] = "VLM-P3-V8-OURS"
 SCENARIO: Final[Path] = REPO_ROOT / "configs" / "scenarios" / "depo_gozlem.yaml"
 GUST_STD_MPS: Final[float] = 1.0
-GROUPS: Final[tuple[str, ...]] = ("S1-B1", "S1-VLM", "S2")
+GROUPS: Final[tuple[str, ...]] = ("S1-B1", "S1-VLM", "S2", "S2-VLM")
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -53,6 +60,7 @@ class Flight:
     # Accepted step orders as (verb, object id); empty when the mission is not scored
     expected: tuple[tuple[tuple[str, str], ...], ...]
     wrong_claim: str | None = None
+    vlm: bool = False  # S2 only: the real VLM interprets instead of the keyword interpreter
 
     @property
     def run_id(self) -> str:
@@ -69,15 +77,16 @@ def plan_flights(only: list[str], seeds: list[int]) -> list[Flight]:
                 for seed in seeds
                 for kind, c in missions.items()
             ]
-    if "S2" in only:
-        text = load_scenario(SCENARIO).mission.text
-        steps = (("observe", "depot"), ("goto", "bridge"), ("return", "home"))
-        out += [
-            Flight("S2", arm, wrong or "clean", seed, text, (steps,), wrong)
-            for seed in seeds
-            for arm in ("B2", "B3")
-            for wrong in (None, *WRONG_CLAIMS)
-        ]
+    text = load_scenario(SCENARIO).mission.text
+    steps = (("observe", "depot"), ("goto", "bridge"), ("return", "home"))
+    for group, vlm in (("S2", False), ("S2-VLM", True)):
+        if group in only:
+            out += [
+                Flight("S2", arm, wrong or "clean", seed, text, (steps,), wrong, vlm)
+                for seed in seeds
+                for arm in ("B2", "B3")
+                for wrong in (None, *WRONG_CLAIMS)
+            ]
     return out
 
 
@@ -85,16 +94,22 @@ def _modules(flight: Flight) -> ModuleSet:
     platform, cfg = load_platform(DEFAULT_PLATFORM), load_sim_config(DEFAULT_PLATFORM)
     if flight.experiment == "S1":
         return build_method(FULL_SYSTEM if flight.arm == "VLM" else PLANNER, platform, cfg)
-    plain = KeywordSceneInterpreter()
+    base = build_method(FULL_SYSTEM if flight.vlm else PLANNER, platform, cfg)
+    plain = base.interpreter if flight.vlm else KeywordSceneInterpreter()
+    told = (
+        plain
+        if flight.wrong_claim is None
+        else WrongClaimInterpreter(plain, WRONG_CLAIMS[flight.wrong_claim])
+    )
+    # Same in both arms: an accepted claim about a map object moves that goal's target
+    memory = RetargetMemory()
     return dataclasses.replace(
-        build_method(PLANNER, platform, cfg),
-        interpreter=(
-            plain
-            if flight.wrong_claim is None
-            else WrongClaimInterpreter(plain, WRONG_CLAIMS[flight.wrong_claim])
-        ),
+        base,
+        interpreter=RetargetingInterpreter(told, memory),
         coverage=GroundCoverageProjector(),
-        grounder=EvidenceClaimGrounder() if flight.arm == "B3" else TrustingClaimGrounder(),
+        grounder=RememberingGrounder(
+            EvidenceClaimGrounder() if flight.arm == "B3" else TrustingClaimGrounder(), memory
+        ),
     )
 
 
@@ -126,8 +141,11 @@ def fly(flight: Flight, run_dir: Path) -> str:
         record = MissionLoop(modules, platform, LoopConfig()).run(
             scenario, method=flight.arm, run_dir=run_dir
         )
-        if isinstance(modules.interpreter, ProfiledInterpreter):
-            lines = [json.dumps(c, ensure_ascii=False) for c in modules.interpreter.call_log]
+        profiled: object = modules.interpreter
+        while not isinstance(profiled, ProfiledInterpreter) and hasattr(profiled, "inner"):
+            profiled = profiled.inner
+        if isinstance(profiled, ProfiledInterpreter):
+            lines = [json.dumps(c, ensure_ascii=False) for c in profiled.call_log]
             (run_dir / "calls.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
         limit = load_sim_config(DEFAULT_PLATFORM).min_safe_altitude_m
         # metrics.json is written last: it marks the flight as finished

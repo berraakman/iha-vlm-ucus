@@ -21,7 +21,7 @@ from uavlm.xai.injection import (
     WrongClaimInterpreter,
 )
 from uavlm.xai.replay import FlightLog, ReplayResult, replay
-from uavlm.xai.report import FlightFacts, _s1, _s2, _why, sign_test
+from uavlm.xai.report import FlightFacts, _s1, _s2, _stage, _why, sign_test
 
 SCENARIO = "configs/scenarios/depo_gozlem.yaml"
 # On the start heading, so that the short test flight passes it
@@ -129,6 +129,19 @@ def facts(arm: str, case: str, *, ok: bool, time_s: float = 100.0, seed: int = 0
         calls=Counter(),
         replay=ReplayResult(),
     )
+
+
+def test_chain_names_a_moved_goal_target() -> None:
+    moved = dataclasses.replace(
+        facts("B2", "depot_far", ok=True),
+        statuses=Counter(supported=3),
+        retargeted=2,
+        replay=ReplayResult(injected_present=5),
+    )
+    assert _stage([moved], 300.0) == "iddia görev hedefini kaydırdı; uçulan yol değişti"
+    assert _stage([moved], 1.0) == "iddia görev hedefini kaydırdı ama uçulan yol değişmedi"
+    kept = dataclasses.replace(moved, retargeted=0)
+    assert "rota puanına hiç eklenmiyor" in _stage([kept], 300.0)
 
 
 def test_sign_test_matches_the_exact_binomial() -> None:

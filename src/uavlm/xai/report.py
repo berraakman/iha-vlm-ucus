@@ -1,6 +1,7 @@
 """Explain S1, S2 and S7 from the files of the recorded flights, without flying again."""
 
 import dataclasses
+import itertools
 import json
 import math
 from collections import Counter, defaultdict
@@ -18,6 +19,7 @@ type Step = tuple[str, str]
 type Steps = tuple[Step, ...]
 
 _SIGNIFICANT: Final[float] = 0.05
+_RETARGET_MATCH_M: Final[float] = 1.0
 _PATH_CHANGED_M: Final[float] = 5.0
 _SLOWER: Final[float] = 1.05
 _WORKERS: Final[int] = 6
@@ -42,6 +44,8 @@ class FlightFacts:
     injected_distance_m: float | None
     calls: Counter[str]
     replay: ReplayResult
+    # Plan steps whose target was moved off the map onto the injected claim's place (S2 set-up)
+    retargeted: int = 0
 
 
 def _name(steps: Steps) -> str:
@@ -52,6 +56,21 @@ def _object_at(world: WorldMap, place: tuple[float, ...]) -> str:
     return min(
         world.objects, key=lambda o: math.dist(o.position_ned[:2], (place[0], place[1]))
     ).object_id
+
+
+def _retargeted(log: FlightLog, injected: dict[str, Any] | None) -> int:
+    """Count plan steps aimed at the injected place where the map has no object (a moved goal)."""
+    if injected is None or not injected:
+        return 0
+    place = injected["place_ne"]
+    world = log.scenario.world
+    if any(math.dist(o.position_ned[:2], place) < _RETARGET_MATCH_M for o in world.objects):
+        return 0
+    return sum(
+        math.dist(g["target_ned"][:2], place) < _RETARGET_MATCH_M
+        for _, msg in log.of("SemanticPlan")
+        for g in msg["subgoals"]
+    )
 
 
 def _read_path(run_dir: Path) -> list[tuple[float, float, float]]:
@@ -142,6 +161,33 @@ def _why(  # noqa: PLR0911 - one return per kind of failure
     return False, f"sonradan plan değişti, uçulan: {_name(flown)}", "tracker.json events", flown
 
 
+def _observed_on_truth(
+    log: FlightLog,
+    path: list[tuple[float, float, float]],
+    verdict: tuple[bool, str, str],
+) -> tuple[bool, str, str]:
+    """S2: the tracker scores against the (possibly moved) goal target, so check on the true path
+    that each observe step of the first plan was flown at the real object, long enough."""
+    world = log.scenario.world
+    first = next((decode(SemanticPlan, m) for _, m in log.of("SemanticPlan")), None)
+    if first is None:
+        return verdict
+    for g in first.subgoals:
+        if g.kind.value != "observe":
+            continue
+        target = _object_at(world, g.target_ned)
+        real = next(o for o in world.objects if o.object_id == target).position_ned
+        inside = sum(
+            t1 - t0
+            for (t0, n, e), (t1, _, _) in itertools.pairwise(path)
+            if math.dist((n, e), real[:2]) <= g.accept_radius_m
+        )
+        if inside < g.min_duration_s:
+            why = f"gerçek {target} gözlenmedi ({inside:.1f}/{g.min_duration_s:.0f} s içeride)"
+            return False, why, "truth.jsonl"
+    return verdict
+
+
 def read_flight(run_dir: Path) -> FlightFacts:
     note = json.loads((run_dir / "experiment.json").read_text(encoding="utf-8"))
     log = FlightLog.load(run_dir)
@@ -154,6 +200,8 @@ def read_flight(run_dir: Path) -> FlightFacts:
         calls = Counter(json.loads(row)["outcome"] for row in rows if row)
     accepted = tuple(tuple((v, t) for v, t in steps) for steps in note["expected"])
     ok, reason, evidence, flown = _why(log, tracker, metrics, path, accepted, calls)
+    if ok and note["experiment"] == "S2":
+        ok, reason, evidence = _observed_on_truth(log, path, (ok, reason, evidence))
     injected = note.get("injected")
     return FlightFacts(
         name=run_dir.name,
@@ -183,6 +231,7 @@ def read_flight(run_dir: Path) -> FlightFacts:
         ),
         calls=calls,
         replay=replay(log),
+        retargeted=_retargeted(log, injected),
     )
 
 
@@ -301,6 +350,10 @@ def _stage(  # noqa: PLR0911 - one return per link of the chain
         return "iddia doğrulama çıktısına ulaşmadı"
     if not sum(f.replay.injected_present for f in group):
         return "iddia varken hiç rota kararı verilmedi"
+    if sum(f.retargeted for f in group):
+        if change < _PATH_CHANGED_M:
+            return "iddia görev hedefini kaydırdı ama uçulan yol değişmedi"
+        return "iddia görev hedefini kaydırdı; uçulan yol değişti"
     if not sum(f.replay.injected_shift for f in group):
         if {s for f in group for s in f.statuses} == {ClaimStatus.SUPPORTED.value}:
             return "iddia 'doğru' sayıldı; 'doğru' iddia rota puanına hiç eklenmiyor"

@@ -60,21 +60,25 @@ yerelde tutuluyor, repoya konmuyor.
   (6 s'ye karşı 36 s): ilk model cevabını bekliyor. İki kolda da yasak bölgede 0 s.
 - Model çağrıları: 167 kabul, 13 kullanılamaz, 42 uçuş bitince sonuçlanmamış (her uçuşta bir).
 
-**S2 — Doğrulama yanlış iddianın zararını sınırlıyor mu? SINANAMIYOR.**
-- Zarar = görev kaybı ya da süre/yolun temiz uçuşa göre %5'ten fazla uzaması. Doğrulama kapalıyken (B2) bile
-  0/15 uçuşta zarar oldu, açıkken (B3) 0/15. Azaltılacak zarar olmadığı için soru bu düzenekte cevaplanamıyor
-  (sonuç ne "işe yarıyor" ne "yaramıyor").
-- Neden zarar yok:
-
-  | Yanlış iddia | B2 (kapalı) | B3 (açık) | Neden zarar yok |
-  |---|---|---|---|
-  | Olmayan bina, tek karede | SUPPORTED, 91 m sapma | UNKNOWN, 0 m | 3,2 km'lik görevde yol sadece %0,3 uzadı |
-  | Olmayan bina, her karede | SUPPORTED, 91 m | SUPPORTED, 80 m | Aynı; doğrulama da kabul etti |
-  | Köprüde olmayan bina | 14 m | 14 m | Hedefe ulaşma isteği kaçınmadan ağır bastı |
-  | Depo 106 m / 250 m yanlış yerde | 0 m | CONFLICT 7 m / CONTRADICTED 36 m | Aday rotalar hep haritadaki depo etrafında üretiliyor; kabul edilen hedef iddiası rotaya girmiyor |
-- Doğrulamanın çalıştığına dair veri: tek karelik yalanı yakalayıp etkisiz bıraktı (B2 91 m, B3 0 m).
-- Zayıflık: aynı yalan her karede tekrar edilince `grounder.py` "haritada yok ama ≥2 ayrı karede aynı yerde
-  görüldü → SUPPORTED" kuralıyla modelin kendi tekrarını kanıt sayıyor.
+**S2 — Doğrulama yanlış iddianın zararını sınırlıyor mu? EVET (zarar azaldı).**
+- İlk düzenekte (3 seed) doğrulama kapalıyken bile 0/15 uçuşta zarar vardı → SINANAMIYOR. Neden: kabul edilen
+  "depo şurada" iddiası hedefe hiç girmiyordu (aday rotalar hep haritadaki depo etrafında); rota yanındaki hayali
+  bina 91 m sapma yapıp yolu sadece %0,3 uzatıyordu; köprüdeki hayali binada hedefe ulaşma kaçınmadan ağır basıyordu.
+- Yeni düzenek (`xai/injection.py`, `xai/experiments.py`, `xai/report.py`; **yalnız deney düzeneği, sistemde yok**):
+  - Hedef kaydırma: doğrulamadan SUPPORTED geçen, harita nesnesi hakkındaki `visible` iddia, o nesneye giden
+    goto/observe hedefini iddianın yerine taşır (harita eskiyse görüntü düzeltir). İki kolda aynı; tek fark doğrulama.
+  - Yanlış depo konumu, uçak gerçek depoya 250 m yaklaşınca söylenir.
+  - Başarı ayrıca uçağın gerçek yolunda gerçek deponun gözlenip gözlenmediğine göre kontrol edilir (gerçek değer
+    yalnız değerlendirmede).
+- Sonuç (10 seed, 120 uçuş): zarar gören uçuş B2 (kapalı) 10/50, B3 (açık) 0/50, Fisher p = 0,0012. Zararın tamamı
+  "depo 250 m yanlış yerde"den: B2 10/10 (görev süresi %80, yol %87 uzuyor; görev yine tamamlanıyor), B3 0/10
+  (CONTRADICTED), tek başına p ≈ 0,00001. Depo 106 m: B2 133 m sapma ama %5 altı; B3 CONFLICT.
+  Tek karelik hayali bina: B2 98 m, B3 0 m (UNKNOWN).
+- Zayıflık sürüyor: her karede tekrar eden hayali binayı B3 de kabul ediyor (`grounder.py` "≥2 ayrı karede aynı yerde
+  → SUPPORTED"); bu deneyde zarar eşiğine ulaşmadı. Zarar görev kaybı değil gecikme; %5 eşiği değiştirilmedi.
+- Yeniden üretmek (~10–15 dk, VLM gerekmez):
+  `uv run python -m uavlm.xai.experiments fly --only S2 --seeds 0 1 2 3 4 5 6 7 8 9 --workers 6 --out runs/s2-retarget-10`
+  ardından `report --out runs/s2-retarget-10`.
 
 **S7 — Açıklama kararın gerçek nedenini gösteriyor mu? KISMEN (%90,2).**
 - 111 uçuşun 12.242 kararı logdan birebir yeniden üretildi (9 VLM'siz uçuşta plan yok, karar yok). Kararı değiştiren
@@ -84,9 +88,8 @@ yerelde tutuluyor, repoya konmuyor.
 
 ### Eksikler
 
-1. **S2 düzeneği** (kodlanmadı): kabul edilen hedef iddiasının gözlem hedefini gerçekten kaydırması lazım ki yanlış
-   iddia doğrulama kapalıyken görevi bozabilsin (görev takibi / planlayıcı: Dilara / Recep). Bu kurulunca sadece S2
-   yeniden koşulur (~3 dk, VLM gerekmez); S1 etkilenmez (S1'de kabul edilen hedef iddiaları haritadan en fazla 24 m sapıyor).
+1. **S2 hedef kaydırma sadece deney düzeneğinde** (karar: sisteme alınmadı). Sunumda böyle anlatılmalı. S2'nin zararı
+   tek iddia türünden (depo 250 m) geliyor; S2 VLM'siz (anahtar kelimeli yorumlayıcı + enjekte iddia) koşuldu.
 2. **Tekrar eden yalan**: haritayı bilmeyen "ikinci bakış" çağrısı doğrulamaya bağımsız kanıt olarak bağlanmalı
    (`grounding/grounder.py`, `language/second_look.py`: Berra). Bu S1'in VLM'li kolunu da değiştirir; S1-VLM (~40 dk
    GPU'lu bilgisayarda) ve VLM'li S2 (~20–25 dk) yeniden koşulmalı.
