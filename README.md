@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/banner.svg" alt="XAI-VLM Otonom Uçuş Sistemi" width="100%">
+<img src="docs/assets/afis.svg" alt="XAI-VLM Otonom Uçuş Sistemi" width="100%">
 
 ![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
 ![uv](https://img.shields.io/badge/paket-uv-DE5FE9)
