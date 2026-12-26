@@ -30,8 +30,8 @@
   <text x="656" y="82" fill="#e8f1ff" font-size="13" font-style="italic">üzerinden geç ve eve dön.”</text>
   <!-- text -->
   <text x="60" y="92" fill="#5fb3ff" font-size="15" font-weight="600" letter-spacing="3">ROBOT TASARIMI VE UYGULAMALARI</text>
-  <text x="60" y="150" fill="#ffffff" font-size="50" font-weight="800">iha-vlm-ucus</text>
-  <text x="60" y="190" fill="#cfe3ff" font-size="20">Doğal dil görevli sabit kanatlı İHA için</text>
-  <text x="60" y="216" fill="#cfe3ff" font-size="20">görsel-dil destekli otonom uçuş</text>
+  <text x="60" y="146" fill="#ffffff" font-size="40" font-weight="800">XAI-VLM Otonom Uçuş Sistemi</text>
+  <text x="60" y="188" fill="#cfe3ff" font-size="20">Doğal dil görevli sabit kanatlı İHA için açıklanabilir,</text>
+  <text x="60" y="214" fill="#cfe3ff" font-size="20">görsel-dil modeli destekli otonom uçuş</text>
   <text x="60" y="270" fill="#8fb2d6" font-size="15">Recep Kaan Karaman  ·  Berra Akman  ·  Dilara Cömert</text>
 </svg>
