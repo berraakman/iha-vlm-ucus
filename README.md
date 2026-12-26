@@ -1,18 +1,14 @@
 <div align="center">
 
-# iha-vlm-ucus
-
-**Doğal dil görevli sabit kanatlı İHA için görsel-dil destekli otonom uçuş**
-
-Robot Tasarımı ve Uygulamaları Dersi · Proje
-
-Recep Kaan Karaman · Berra Akman · Dilara Cömert
+<img src="docs/assets/banner.svg" alt="iha-vlm-ucus" width="100%">
 
 ![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
 ![uv](https://img.shields.io/badge/paket-uv-DE5FE9)
 ![Ollama](https://img.shields.io/badge/VLM-Gemma%204%2012B%20·%20Ollama-000000)
 ![React](https://img.shields.io/badge/ekran-React%20%2B%20Vite-61DAFB?logo=react&logoColor=black)
 ![Durum](https://img.shields.io/badge/zorunlu%20deneyler-tamamlandı-2E7D32)
+
+**Robot Tasarımı ve Uygulamaları Dersi Projesi**
 
 </div>
 
@@ -25,6 +21,7 @@ Recep Kaan Karaman · Berra Akman · Dilara Cömert
 - [Ne yapıyor](#ne-yapıyor)
 - [Sonuçlar bir bakışta](#sonuçlar-bir-bakışta)
 - [Sistem akışı](#sistem-akışı)
+- [Görev ekranı](#görev-ekranı)
 - [Kurulum](#kurulum)
 - [Çalıştırma](#çalıştırma)
 - [Zorunlu deneyler](#zorunlu-deneyler)
@@ -60,30 +57,22 @@ Toplam 240 simülasyon uçuşu; değerlendirme tamamen uçuş loglarından otoma
 | **S2** | İddia doğrulama yanlış iddiaların zararını sınırlıyor mu? | **Evet** | Zarar gören uçuş: doğrulama kapalı **10/50**, açık **0/50** (Fisher p = 0,0012; 10 seed). Gerçek VLM ile 3/15'e karşı 0/15 |
 | **S7** | Açıklamalar kararın gerçek nedenini gösteriyor mu? | **Kısmen** | 12.492 kararın **%91,9**'u tam açıklanıyor; iki etken açıklamada hiç yer almıyor |
 
+<img src="docs/assets/sonuclar.svg" alt="Sonuçlar" width="100%">
+
 Ayrıntılı otomatik raporlar `results/deneyler-son/` altındadır. Ayrıntılar ve sınırlar için
 [Zorunlu deneyler](#zorunlu-deneyler) bölümüne bakın.
 
 ## Sistem akışı
-```mermaid
-flowchart LR
-    M[Görev metni] --> V
-    C[Kamera] --> V[VLM<br/>şemalı çıktı]
-    V --> P[Alt hedefler<br/>+ iddialar]
-    C --> K[Kamera kapsamı]
-    P --> G[İddia doğrulama]
-    K --> G
-    G --> A[Aday rotalar<br/>Dubins 3B · Hybrid A* · optimizasyon]
-    A --> F[Fizibilite filtresi]
-    F --> S[Seçici<br/>kural / CVaR-PPO]
-    S --> N[NMPC]
-    N --> CG[CommandGate]
-    CG --> SIM[6DOF simülatör]
-    SIM --> E[Sensörler → EKF]
-    E -.durum.-> A
-    E -.durum.-> N
-```
-Hızlar: VLM ve doğrulama ~1 s, planlama/seçim ~1 s, EKF → NMPC → `CommandGate` 0,1 s (VLM'i beklemez).
+<img src="docs/assets/mimari.svg" alt="Sistem mimarisi" width="100%">
+
+Kontrol döngüsü (0,1 s) VLM'i beklemez; VLM cevabı geç kalırsa uçak son geçerli planla ya da bekleme turuyla devam eder.
 Modül ayrıntısı `docs/ARCHITECTURE.md`, mesaj sözleşmesi `docs/INTERFACES.md`.
+
+## Görev ekranı
+Görev metni yazılır, uçak haritada izlenir; seçilen rota, elenen rotalar ve elenme nedenleri, kamera görüntüsü, görev
+adımları ve sistemin “neden bu rotayı seçtim” açıklaması aynı ekranda görünür (şimdilik sahte veriyle).
+
+<img src="docs/assets/gorev_ekrani.png" alt="Görev ekranı" width="100%">
 
 ## Kurulum
 Gerekenler: [uv](https://docs.astral.sh/uv/) >= 0.13 (Python 3.13 otomatik yönetilir) ve
@@ -142,6 +131,12 @@ uçulmaz, yarım kalan koşu aynı komutla sürer. Tam loglar `runs/` altındad�
 </details>
 
 **S2 hakkında bilinmesi gerekenler**
+
+<p align="center"><img src="docs/assets/s2_ucus_yolu.svg" alt="S2 uçuş yolu" width="62%"></p>
+
+Depo yanlış yerde gösterildiğinde doğrulama kapalı uçak (kırmızı) yanlış konum ile gerçek depo arasında gidip gelir;
+doğrulama açık uçak (mavi) temiz uçuşla aynı yolu izler (gerçek VLM, seed 1).
+
 - Doğrulamadan geçen bir hedef iddiası, ilgili git/gözlemle hedefini iddianın gösterdiği yere taşır. Bu davranış
   yalnız deney düzeneğindedir (`xai/injection.py`), sistemde yoktur; iki kolda aynıdır, tek fark doğrulamadır.
 - Zararın tamamı “depo 250 m yanlış yerde” iddiasından gelir ve gecikme biçimindedir (görev süresi %80, yol %87

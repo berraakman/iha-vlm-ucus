@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d1b2a"/>
+      <stop offset="1" stop-color="#1b3a5c"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#ffffff" stroke-opacity="0.05"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="320" rx="18" fill="url(#bg)"/>
+  <rect width="1200" height="320" rx="18" fill="url(#grid)"/>
+  <!-- flight path -->
+  <circle cx="1010" cy="150" r="34" fill="#e05252" fill-opacity="0.15" stroke="#e05252" stroke-opacity="0.6" stroke-dasharray="5 5"/>
+  <text x="1010" y="154" fill="#f0a0a0" font-size="11" text-anchor="middle">yasak bölge</text>
+  <path d="M760 270 C 820 240, 860 120, 960 80 S 1120 70, 1130 170 S 1010 280, 900 265 S 780 262, 760 270"
+        fill="none" stroke="#5fb3ff" stroke-width="3" stroke-dasharray="10 7" stroke-linecap="round"/>
+  <rect x="952" y="70" width="18" height="18" rx="3" fill="#e0603c"/>
+  <text x="961" y="110" fill="#cfe3ff" font-size="13" text-anchor="middle">depo</text>
+  <rect x="1116" y="166" width="28" height="9" rx="2" fill="#b0895a"/>
+  <text x="1108" y="196" fill="#cfe3ff" font-size="13">köprü</text>
+  <circle cx="760" cy="270" r="11" fill="none" stroke="#cfe3ff" stroke-width="2"/>
+  <text x="760" y="275" fill="#cfe3ff" font-size="12" font-weight="700" text-anchor="middle">H</text>
+  <g transform="translate(878,236) rotate(-28)">
+    <path d="M0 -16 L4 -4 L22 2 L22 6 L4 4 L3 14 L9 18 L9 21 L0 19 L-9 21 L-9 18 L-3 14 L-4 4 L-22 6 L-22 2 L-4 -4 Z" fill="#ffffff"/>
+  </g>
+  <!-- speech bubble -->
+  <rect x="640" y="40" width="250" height="56" rx="12" fill="#ffffff" fill-opacity="0.08" stroke="#ffffff" stroke-opacity="0.25"/>
+  <text x="656" y="63" fill="#e8f1ff" font-size="13" font-style="italic">“Depoyu gözlemle, köprünün</text>
+  <text x="656" y="82" fill="#e8f1ff" font-size="13" font-style="italic">üzerinden geç ve eve dön.”</text>
+  <!-- text -->
+  <text x="60" y="92" fill="#5fb3ff" font-size="15" font-weight="600" letter-spacing="3">ROBOT TASARIMI VE UYGULAMALARI</text>
+  <text x="60" y="150" fill="#ffffff" font-size="50" font-weight="800">iha-vlm-ucus</text>
+  <text x="60" y="190" fill="#cfe3ff" font-size="20">Doğal dil görevli sabit kanatlı İHA için</text>
+  <text x="60" y="216" fill="#cfe3ff" font-size="20">görsel-dil destekli otonom uçuş</text>
+  <text x="60" y="270" fill="#8fb2d6" font-size="15">Recep Kaan Karaman  ·  Berra Akman  ·  Dilara Cömert</text>
+</svg>
