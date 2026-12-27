@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import type { TestConditions } from "../data/view";
+import type { RunSummaryItem, TestConditions } from "../data/view";
 
 interface Props {
   mission: string;
-  onMissionChange: (text: string) => void;
-  onStart: () => void;
+  method: string;
+  runs: RunSummaryItem[];
+  selectedRunId: string;
+  onSelectRun: (runId: string) => void;
+  onLoadFile: (file: File) => void;
+  onRunNew: () => void;
+  busy: boolean;
   running: boolean;
   onTogglePlay: () => void;
   onReset: () => void;
@@ -12,78 +17,167 @@ interface Props {
   onSpeed: (s: number) => void;
   cond: TestConditions;
   onCond: (c: TestConditions) => void;
+  hasBackend: boolean;
 }
 
 const SPEEDS = [1, 2, 4];
 
 export function TopBar(p: Props) {
+  const fileRef = useRef<HTMLInputElement>(null);
   return (
     <div className="top">
       <div className="brand">
-        İHA Görev Ekranı<span>Sabit kanatlı İHA · görsel-dil destekli</span>
+        İHA Görev Ekranı<span>Sabit kanatlı İHA, gerçek 6DOF trace oynatıcı</span>
       </div>
       <div className="mission">
-        <label htmlFor="mission">Görev</label>
+        <label htmlFor="run-select">Kayıt</label>
+        <select
+          id="run-select"
+          value={p.selectedRunId}
+          onChange={(e) => p.onSelectRun(e.target.value)}
+          style={{
+            flex: 1,
+            minWidth: 160,
+            padding: "6px 8px",
+            borderRadius: 6,
+            border: "1px solid var(--line)",
+            background: "#fff",
+            fontSize: 13,
+          }}
+        >
+          <option value="sample_depo_nmpc">depo_gozlem (OURS-nmpc, 8 m/s rüzgâr)</option>
+          {p.runs.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.label}
+            </option>
+          ))}
+        </select>
         <input
-          id="mission"
-          type="text"
-          value={p.mission}
-          onChange={(e) => p.onMissionChange(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && p.onStart()}
+          ref={fileRef}
+          type="file"
+          accept=".jsonl,.json"
+          style={{ display: "none" }}
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) p.onLoadFile(f);
+          }}
         />
-        <button className="btn primary" onClick={p.onStart}>Başlat</button>
+        <button className="btn" onClick={() => fileRef.current?.click()}>
+          Trace aç
+        </button>
+        {p.hasBackend && (
+          <button className="btn primary" disabled={p.busy} onClick={p.onRunNew}>
+            {p.busy ? "Uçuluyor..." : "Yeni uçuş"}
+          </button>
+        )}
       </div>
-      <button className="btn icon" title="Duraklat / devam" onClick={p.onTogglePlay}>{p.running ? "❚❚" : "▶"}</button>
-      <button className="btn icon" title="Baştan al" onClick={p.onReset}>↺</button>
+      <button className="btn icon" title="Duraklat / devam" onClick={p.onTogglePlay}>
+        {p.running ? "❚❚" : "▶"}
+      </button>
+      <button className="btn icon" title="Baştan al" onClick={p.onReset}>
+        ↺
+      </button>
       <div className="seg">
         {SPEEDS.map((s) => (
-          <button key={s} className={s === p.speed ? "on" : ""} onClick={() => p.onSpeed(s)}>{s}×</button>
+          <button key={s} className={s === p.speed ? "on" : ""} onClick={() => p.onSpeed(s)}>
+            {s}×
+          </button>
         ))}
       </div>
-      <TestDrawer cond={p.cond} onCond={p.onCond} />
-      <span className="pill draft">Tasarım · sahte veri</span>
+      {p.hasBackend && <TestDrawer cond={p.cond} onCond={p.onCond} />}
+      <span
+        className="pill"
+        style={{ background: "rgba(0,163,163,.12)", color: "#007a7a", borderColor: "rgba(0,163,163,.35)" }}
+      >
+        Gerçek 6DOF ({p.method})
+      </span>
     </div>
   );
 }
 
-function TestDrawer({ cond, onCond }: { cond: TestConditions; onCond: (c: TestConditions) => void }) {
+function TestDrawer({
+  cond,
+  onCond,
+}: {
+  cond: TestConditions;
+  onCond: (c: TestConditions) => void;
+}) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const close = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    const close = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
     document.addEventListener("click", close);
     return () => document.removeEventListener("click", close);
   }, []);
-  const set = <K extends keyof TestConditions>(k: K, v: TestConditions[K]) => onCond({ ...cond, [k]: v });
+  const set = <K extends keyof TestConditions>(k: K, v: TestConditions[K]) =>
+    onCond({ ...cond, [k]: v });
 
   return (
     <div className="drawer-wrap" ref={ref}>
-      <button className="btn" onClick={() => setOpen((o) => !o)}>Test koşulları ▾</button>
+      <button className="btn" onClick={() => setOpen((o) => !o)}>
+        Disturbance ▾
+      </button>
       {open && (
         <div className="drawer">
-          <h4>Test koşulları</h4>
-          <p>Sistemi zorlamak için ortamı değiştir. Değişiklik hemen uygulanır.</p>
+          <h4>Yeni uçuş koşulları</h4>
+          <p>Yeni uçuş başlatıldığında 6DOF simülatöre gönderilir.</p>
           <div className="field">
-            <div className="lbl">Rüzgâr<small>{cond.wind} m/s, batıdan</small></div>
-            <input type="range" min={0} max={10} step={1} value={cond.wind} onChange={(e) => set("wind", +e.target.value)} />
+            <div className="lbl">
+              Rüzgâr<small>{cond.wind} m/s</small>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={10}
+              step={1}
+              value={cond.wind}
+              onChange={(e) => set("wind", +e.target.value)}
+            />
           </div>
           <div className="field">
-            <div className="lbl">Sensör gecikmesi<small>{cond.delayMs} ms</small></div>
-            <input type="range" min={0} max={500} step={50} value={cond.delayMs} onChange={(e) => set("delayMs", +e.target.value)} />
+            <div className="lbl">
+              Sensör gecikmesi<small>{cond.delayMs} ms</small>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={300}
+              step={50}
+              value={cond.delayMs}
+              onChange={(e) => set("delayMs", +e.target.value)}
+            />
           </div>
-          <Switch label="Bulut" hint="Depo çevresini örter" checked={cond.cloud} onChange={(v) => set("cloud", v)} />
-          <Switch label="Yanlış iddia" hint="VLM depoyu yanlış yerde sanır" checked={cond.wrongClaim} onChange={(v) => set("wrongClaim", v)} />
-          <Switch label="İddia doğrulama" hint="Kapalıysa VLM'e körü körüne güvenir" checked={cond.grounding} onChange={(v) => set("grounding", v)} />
+          <Switch
+            label="Bulut"
+            hint="Kamera görüntüsüne bulut ekler"
+            checked={cond.cloud}
+            onChange={(v) => set("cloud", v)}
+          />
         </div>
       )}
     </div>
   );
 }
 
-function Switch({ label, hint, checked, onChange }: { label: string; hint: string; checked: boolean; onChange: (v: boolean) => void }) {
+function Switch({
+  label,
+  hint,
+  checked,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+}) {
   return (
     <div className="field">
-      <div className="lbl">{label}<small>{hint}</small></div>
+      <div className="lbl">
+        {label}
+        <small>{hint}</small>
+      </div>
       <label className="switch">
         <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
         <span />

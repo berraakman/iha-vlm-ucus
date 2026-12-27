@@ -1,6 +1,6 @@
 # Görev ekranı (UI)
 
-Sahibi: **Berra** · Klasör: `ui/` · Teknoloji: **React 19 + TypeScript + Vite** (canlı veri için ileride FastAPI + WebSocket) · Durum: **sahte veriyle çalışıyor**
+Sahibi: **Berra** · Klasör: `ui/` · Teknoloji: **React 19 + TypeScript + Vite** · Durum: **gerçek 6DOF `trace.jsonl` kayıtlarıyla çalışıyor**
 
 Kullanıcı görevi düz yazıyla verir, uçağın ne yaptığını, neye karar verdiğini ve neden verdiğini canlı izler.
 Hem demo videosu hem XAI bölümü bu ekranla anlatılacak.
@@ -13,8 +13,9 @@ npm install
 npm run dev        # http://localhost:5173
 npm run build      # tip kontrolü + üretim derlemesi
 ```
-İçinde küçük bir **sahte simülasyon** var (VLM, doğrulama, aday rotalar, uçuş taklit ediliyor). Görev ~2,5 dakikada biter.
-Test kısayolları (adres sonuna eklenir): `#ff=60` 60 s ileri sarar, `#cloud` bulut açar, `#wrong` yanlış iddia ekler, `#nogrounding` doğrulamayı kapatır, `#tab=vlm` / `#tab=log` sekme seçer.
+Varsayılan olarak paketle birlikte gelen gerçek 6DOF `OURS-nmpc` uçuşunu (`ui/public/sample_run/`) oynatır.
+Yerel sunucu (`uv run python scripts/view.py`) açıksa `/runs` altındaki tüm kayıtları otomatik listeler ve yeni uçuş başlatabilir; ayrıca üst çubuktaki **Trace aç** düğmesiyle herhangi bir yerel `trace.jsonl` yüklenebilir.
+Test kısayolları (adres sonuna eklenir): `#ff=31` 31 s ileri sarar, `#tab=vlm` / `#tab=log` sekme seçer.
 
 ## Kod düzeni
 ```
@@ -22,7 +23,8 @@ ui/src/
 ├─ types/interfaces.ts   src/uavlm/interfaces/messages.py'nin TypeScript karşılığı (alan adları birebir, snake_case)
 ├─ data/view.ts          ViewFrame: ekranın bir anda çizdiği her şey. Bileşenler sadece bunu okur
 ├─ data/world.ts         demo harita + durum renkleri/metinleri
-├─ data/mockSim.ts       sahte simülasyon (ViewFrame üretir). Gerçek veri gelince yerini replay/WebSocket kaynağı alır
+├─ data/replaySource.ts  gerçek trace.jsonl / truth.jsonl / tracker.json okuyucu ve ViewFrame üretici
+├─ public/sample_run/    paketle gelen gerçek 6DOF OURS-nmpc uçuş kaydı ve gimbal kamera kareleri
 ├─ components/           TopBar (görev + test koşulları), MapView (SVG), CameraView (canvas),
 │                        SidePanels (Görev adımları, Şu an, Gördükleri), DetailTabs, Stats
 └─ App.tsx               durum, animasyon döngüsü, geri sarma

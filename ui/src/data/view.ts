@@ -1,8 +1,3 @@
-/**
- * View model: what the screen draws at one instant.
- * A data source (mock simulation today; trace.jsonl replay and WebSocket later, see docs/UI.md)
- * produces ViewFrame objects. Components only read ViewFrame, never a data source directly.
- */
 import type { ClaimStatus, CommandMode, SubGoalKind } from "../types/interfaces";
 
 export interface NE {
@@ -12,7 +7,7 @@ export interface NE {
 
 export interface MapObject extends NE {
   id: string;
-  name: string; // word used in mission text
+  name: string;
   label: string;
   kind: "home" | "building" | "bridge" | "nofly";
   r: number;
@@ -23,7 +18,7 @@ export type GoalStatus = "pending" | "active" | "done" | "skipped";
 export interface GoalView {
   id: string;
   kind: SubGoalKind;
-  target: string; // MapObject id
+  target: string;
   claim: string | null;
   status: GoalStatus;
 }
@@ -72,9 +67,11 @@ export interface CameraView {
   id: string;
   capT: number;
   fp: NE & { R: number };
+  poly: NE[];
   psi: number;
-  vf: number; // visible fraction
+  vf: number;
   visible: string[];
+  imageUrl: string | null;
 }
 
 export interface Counterfactual {
@@ -88,6 +85,7 @@ export interface Counterfactual {
 export interface VlmView {
   latency: number;
   phase: string;
+  modelName: string;
   unc: string[];
 }
 
@@ -106,6 +104,8 @@ export interface ViewFrame {
   V: number;
   alt: number;
   energy: number;
+  windMps: number;
+  world: MapObject[];
   trail: NE[];
   goals: GoalView[];
   claims: ClaimView[];
@@ -113,6 +113,7 @@ export interface ViewFrame {
   cands: CandidateView[];
   evals: EvalView[];
   sel: string | null;
+  selectionReason: string | null;
   cf: Counterfactual | null;
   cam: CameraView | null;
   vlm: VlmView | null;
@@ -126,9 +127,16 @@ export interface ViewFrame {
 }
 
 export interface TestConditions {
-  wind: number; // m/s from the west
+  wind: number;
   delayMs: number;
   cloud: boolean;
   wrongClaim: boolean;
   grounding: boolean;
+}
+
+export interface RunSummaryItem {
+  id: string;
+  scenario: string;
+  method: string;
+  label: string;
 }

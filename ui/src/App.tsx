@@ -1,6 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { MockSim } from "./data/mockSim";
-import type { TestConditions, ViewFrame } from "./data/view";
+import { useCallback, useEffect, useState } from "react";
+import {
+  type ReplaySession,
+  fetchBackendRuns,
+  loadBackendRun,
+  loadSampleRun,
+  parseRealTrace,
+  startBackendRun,
+} from "./data/replaySource";
+import type { RunSummaryItem, TestConditions } from "./data/view";
 import { CameraView } from "./components/CameraView";
 import { DetailTabs } from "./components/DetailTabs";
 import { MapView } from "./components/MapView";
@@ -8,102 +15,218 @@ import { Claims, NowPanel, Steps } from "./components/SidePanels";
 import { Stats } from "./components/Stats";
 import { TopBar } from "./components/TopBar";
 
-const DEFAULT_MISSION = "Kırmızı çatılı depoyu gözlemle, sonra köprünün üzerinden geçip iniş bölgesine dön.";
-const STEP_S = 0.1;
-
-// Test aids in the URL hash: #ff=60 (fast-forward 60 s), #cloud, #wrong, #tab=vlm|log
 const hash = typeof location !== "undefined" ? location.hash : "";
-const initialCond: TestConditions = {
-  wind: 4, delayMs: 100, cloud: /cloud/.test(hash), wrongClaim: /wrong/.test(hash), grounding: !/nogrounding/.test(hash),
-};
 const initialTab = (/tab=(vlm|log)/.exec(hash)?.[1] ?? "cands") as "cands" | "vlm" | "log";
-
-function newSim(mission: string, cond: TestConditions, fastForwardS = 0): MockSim {
-  const sim = new MockSim(mission, cond);
-  for (let i = 0; i < fastForwardS / STEP_S && !sim.done; i++) sim.step(STEP_S);
-  return sim;
-}
+const initialFf = Number(/ff=(\d+)/.exec(hash)?.[1] ?? 0);
 
 export function App() {
-  const [mission, setMission] = useState(DEFAULT_MISSION);
-  const [cond, setCond] = useState<TestConditions>(initialCond);
+  const [session, setSession] = useState<ReplaySession | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [runs, setRuns] = useState<RunSummaryItem[]>([]);
+  const [selectedRunId, setSelectedRunId] = useState("sample_depo_nmpc");
+  const [idx, setIdx] = useState(0);
   const [speed, setSpeed] = useState(2);
-  const [running, setRunning] = useState(true);
-  const [replayIdx, setReplayIdx] = useState<number | null>(null);
-  const simRef = useRef<MockSim>(newSim(DEFAULT_MISSION, initialCond, Number(/ff=(\d+)/.exec(hash)?.[1] ?? 0)));
-  const [frame, setFrame] = useState<ViewFrame>(() => simRef.current.frame());
+  const [running, setRunning] = useState(initialFf === 0);
+  const [busy, setBusy] = useState(false);
+  const [cond, setCond] = useState<TestConditions>({
+    wind: 8,
+    delayMs: 100,
+    cloud: false,
+    wrongClaim: false,
+    grounding: true,
+  });
 
-  // animation loop: advance sim time at `speed`x real time
+  const applySession = useCallback((s: ReplaySession, ffSec = 0) => {
+    setSession(s);
+    setError(null);
+    setCond((c) => ({ ...c, wind: s.windMps, delayMs: s.delayMs, cloud: s.cloud }));
+    if (ffSec > 0 && s.frames.length > 0) {
+      const target = s.frames.findIndex((f) => f.t >= ffSec);
+      setIdx(target >= 0 ? target : s.frames.length - 1);
+      setRunning(false);
+    } else {
+      setIdx(0);
+      setRunning(true);
+    }
+  }, []);
+
   useEffect(() => {
-    if (!running || replayIdx !== null) return;
+    let active = true;
+    loadSampleRun()
+      .then((s) => {
+        if (active) applySession(s, initialFf);
+      })
+      .catch((e: unknown) => {
+        if (active) setError(e instanceof Error ? e.message : String(e));
+      });
+    fetchBackendRuns().then((list) => {
+      if (active) setRuns(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, [applySession]);
+
+  useEffect(() => {
+    if (!running || !session || session.frames.length <= 1) return;
     let raf = 0;
     let last = performance.now();
+    let accMs = 0;
+    const stepMs = 500;
     const tick = (now: number) => {
-      const sim = simRef.current;
-      const steps = Math.min(40, Math.max(1, Math.round(((now - last) / 1000) * (speed / STEP_S))));
+      accMs += (now - last) * speed;
       last = now;
-      for (let i = 0; i < steps && !sim.done; i++) sim.step(STEP_S);
-      setFrame(sim.frame());
-      if (sim.done) setRunning(false);
-      else raf = requestAnimationFrame(tick);
+      if (accMs >= stepMs) {
+        const adv = Math.floor(accMs / stepMs);
+        accMs -= adv * stepMs;
+        setIdx((cur) => {
+          const next = cur + adv;
+          if (next >= session.frames.length - 1) {
+            setRunning(false);
+            return session.frames.length - 1;
+          }
+          return next;
+        });
+      }
+      raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [running, replayIdx, speed]);
+  }, [running, session, speed]);
 
-  const start = useCallback(() => {
-    simRef.current = newSim(mission, cond);
-    setReplayIdx(null);
-    setFrame(simRef.current.frame());
-    setRunning(true);
-  }, [mission, cond]);
+  const handleSelectRun = useCallback(
+    async (runId: string) => {
+      setSelectedRunId(runId);
+      try {
+        const s =
+          runId === "sample_depo_nmpc"
+            ? await loadSampleRun()
+            : await loadBackendRun(
+                runId,
+                runs.find((r) => r.id === runId)?.method || "OURS-nmpc",
+              );
+        applySession(s);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [applySession, runs],
+  );
 
-  const reset = useCallback(() => {
-    simRef.current = newSim(mission, cond);
-    setReplayIdx(null);
-    setFrame(simRef.current.frame());
-    setRunning(false);
-  }, [mission, cond]);
+  const handleLoadFile = useCallback(
+    async (file: File) => {
+      try {
+        const text = await file.text();
+        const s = parseRealTrace(text, { runId: file.name, method: "trace.jsonl" });
+        setSelectedRunId("custom");
+        applySession(s);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [applySession],
+  );
 
-  const changeCond = (c: TestConditions) => {
-    setCond(c);
-    simRef.current.setConditions(c);
-    simRef.current.log("sys", "Test koşulları değişti");
-  };
+  const handleRunNew = useCallback(async () => {
+    setBusy(true);
+    try {
+      const id = await startBackendRun(cond);
+      const list = await fetchBackendRuns();
+      setRuns(list);
+      setSelectedRunId(id);
+      const s = await loadBackendRun(id, "OURS-nmpc");
+      applySession(s);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [applySession, cond]);
 
-  const sim = simRef.current;
-  const v = replayIdx !== null && sim.snaps[replayIdx] ? sim.snaps[replayIdx] : frame;
-  const live = replayIdx === null;
+  if (error) {
+    return (
+      <div style={{ padding: 32, fontFamily: "sans-serif" }}>
+        <h3>Kayıt yüklenemedi</h3>
+        <p>{error}</p>
+      </div>
+    );
+  }
+
+  if (!session || !session.frames.length) {
+    return (
+      <div style={{ padding: 32, fontFamily: "sans-serif" }}>
+        Gerçek 6DOF uçuş kaydı yükleniyor...
+      </div>
+    );
+  }
+
+  const v = session.frames[Math.min(idx, session.frames.length - 1)];
   const minutes = `${Math.floor(v.t / 60)}:${String(Math.floor(v.t % 60)).padStart(2, "0")}`;
 
   return (
     <>
       <TopBar
-        mission={mission} onMissionChange={setMission} onStart={start}
-        running={running && live}
-        onTogglePlay={() => { if (sim.done) return; setReplayIdx(null); setRunning((r) => !r); }}
-        onReset={reset} speed={speed} onSpeed={setSpeed} cond={cond} onCond={changeCond}
+        mission={session.mission}
+        method={session.method}
+        runs={runs}
+        selectedRunId={selectedRunId}
+        onSelectRun={(id) => void handleSelectRun(id)}
+        onLoadFile={(f) => void handleLoadFile(f)}
+        onRunNew={() => void handleRunNew()}
+        busy={busy}
+        running={running}
+        onTogglePlay={() => {
+          if (idx >= session.frames.length - 1) setIdx(0);
+          setRunning((r) => !r);
+        }}
+        onReset={() => {
+          setIdx(0);
+          setRunning(false);
+        }}
+        speed={speed}
+        onSpeed={setSpeed}
+        cond={cond}
+        onCond={setCond}
+        hasBackend={runs.length > 0}
       />
       <main>
         <section className="card mapcard">
-          <div className="maphead"><b>Harita</b><span className="meta">Uçuş süresi {minutes}</span></div>
+          <div className="maphead">
+            <b>Harita</b>
+            <span className="meta">
+              {session.mission} ({minutes})
+            </span>
+          </div>
           <MapView v={v} cond={cond} />
           <Stats v={v} />
           <div className="replay">
-            <span>Geri sar</span>
+            <span>Zaman</span>
             <input
-              type="range" min={0} max={Math.max(0, sim.snaps.length - 1)}
-              value={replayIdx ?? Math.max(0, sim.snaps.length - 1)}
-              onChange={(e) => { setReplayIdx(+e.target.value); setRunning(false); }}
+              type="range"
+              min={0}
+              max={Math.max(0, session.frames.length - 1)}
+              value={idx}
+              onChange={(e) => {
+                setIdx(+e.target.value);
+                setRunning(false);
+              }}
             />
-            <span style={{ minWidth: 64 }}>{live ? "canlı" : `${v.t.toFixed(0)}. saniye`}</span>
-            <button className="btn" onClick={() => setReplayIdx(null)}>Canlı</button>
+            <span style={{ minWidth: 68 }}>{v.t.toFixed(1)} s</span>
+            <button
+              className="btn"
+              onClick={() => {
+                setIdx(0);
+                setRunning(true);
+              }}
+            >
+              Oynat
+            </button>
           </div>
         </section>
         <aside className="side">
           <CameraView v={v} />
           <Steps v={v} />
-          <NowPanel v={v} cond={cond} live={live} />
+          <NowPanel v={v} cond={cond} live={idx === session.frames.length - 1} />
           <Claims v={v} />
           <DetailTabs v={v} initial={initialTab} />
         </aside>

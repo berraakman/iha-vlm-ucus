@@ -69,8 +69,8 @@ Kontrol döngüsü (0,1 s) VLM'i beklemez; VLM cevabı geç kalırsa uçak son g
 Modül ayrıntısı `docs/ARCHITECTURE.md`, mesaj sözleşmesi `docs/INTERFACES.md`.
 
 ## Görev ekranı
-Görev metni yazılır, uçak haritada izlenir; seçilen rota, elenen rotalar ve elenme nedenleri, kamera görüntüsü, görev
-adımları ve sistemin “neden bu rotayı seçtim” açıklaması aynı ekranda görünür (şimdilik sahte veriyle).
+Görev metni yazılır, uçak haritada izlenir; seçilen rota, elenen rotalar ve elenme nedenleri, gimbal kamera görüntüsü, görev
+adımları ve sistemin “neden bu rotayı seçtim” açıklaması gerçek 6DOF `trace.jsonl` kayıtlarıyla aynı ekranda görünür.
 
 <img src="docs/assets/gorev_ekrani.png" alt="Görev ekranı" width="100%">
 
@@ -102,7 +102,7 @@ uv run python scripts/view.py                                             # http
 ```
 Her uçuşun karar izi `runs/<id>/trace.jsonl`'dadır. Komutların tamamı `scripts/README.md`'de.
 
-Görev ekranı (şimdilik sahte veriyle):
+Görev ekranı (gerçek 6DOF `trace.jsonl` oynatıcı):
 ```bash
 cd ui && npm install && npm run dev
 ```
