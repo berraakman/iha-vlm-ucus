@@ -1,0 +1,46 @@
+\usepackage{fontspec}
+\usepackage{unicode-math}
+\usepackage{booktabs,array,tikz}
+\usepackage{microtype}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+\setmainfont{FiraSans-Book.otf}[BoldFont=FiraSans-SemiBold.otf,ItalicFont=FiraSans-BookItalic.otf,BoldItalicFont=FiraSans-SemiBoldItalic.otf]
+\setsansfont{FiraSans-Book.otf}[BoldFont=FiraSans-SemiBold.otf,ItalicFont=FiraSans-BookItalic.otf,BoldItalicFont=FiraSans-SemiBoldItalic.otf]
+\setmonofont{FiraMono-Regular.otf}[Scale=0.92]
+\setmathfont{FiraMath-Regular.otf}
+\setmathfont{STIXTwoMath-Regular.otf}[range={\mathcal,\mathbfcal}]
+\setmathfont{STIXTwoMath-Regular.otf}[range={\setminus,\bigcup,\bigcap,\vdots,\checkmark,\odot,\parallel,\top}]
+\usefonttheme{professionalfonts}
+\setbeamertemplate{navigation symbols}{}
+\setbeamersize{text margin left=12mm,text margin right=12mm}
+
+\definecolor{ink}{HTML}{1C2424}
+\definecolor{acc}{HTML}{00A3A3}
+\definecolor{acc2}{HTML}{1F4E5F}
+\definecolor{acc3}{HTML}{E08A1E}
+\definecolor{mute}{HTML}{606C6D}
+\definecolor{rule}{HTML}{D2EAE9}
+\definecolor{soft}{HTML}{EDF9F9}
+
+\setbeamercolor{normal text}{fg=ink}
+\setbeamercolor{structure}{fg=acc}
+\setbeamercolor{itemize item}{fg=acc}
+\setbeamercolor{itemize subitem}{fg=mute}
+\setbeamercolor{enumerate item}{fg=acc}
+\setbeamertemplate{itemize item}{\raisebox{0.15ex}{\scalebox{0.7}{\textbullet}}}
+\setbeamertemplate{itemize subitem}{\raisebox{0.1ex}{\scalebox{0.6}{\textbullet}}}
+\setbeamertemplate{enumerate item}{\insertenumlabel.}
+\setlength{\leftmargini}{1.25em}
+\setlength{\leftmarginii}{1.1em}
+
+\setbeamertemplate{background}{\begin{tikzpicture}[remember picture,overlay]
+  \fill[acc] (current page.north west) rectangle ++(3mm,-\paperheight);\end{tikzpicture}}
+\setbeamertemplate{frametitle}{\vskip5mm{\bfseries\Large\color{acc}\insertframetitle\par}\vskip4mm}
+\setbeamertemplate{footline}{\hbox to\paperwidth{\hfill\color{mute}\tiny\insertframenumber\,/\,\inserttotalframenumber\hskip12mm}\vskip4mm}
+
+\newcommand{\key}[1]{\textcolor{acc}{\bfseries #1}}
+\newcommand{\nt}[1]{{\color{mute}\footnotesize #1\par}}
+\newcommand{\gap}{\vskip2mm}
+\newenvironment{itm}{\begin{itemize}\setlength{\itemsep}{1.4mm}}{\end{itemize}}
+\newcommand{\hl}[1]{\textcolor{acc}{\bfseries #1}}
+\newcommand{\best}[1]{\textcolor{acc}{\bfseries #1}}
+\newcommand{\bestx}[1]{\textbf{#1}}

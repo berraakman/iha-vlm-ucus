@@ -1,0 +1,642 @@
+\documentclass[aspectratio=169,9pt]{beamer}
+\input{preamble}
+\graphicspath{{fig/}{../assets/}}
+
+\begin{document}
+
+% =====================================================================
+\begin{frame}[t]{Sunumun akışı}
+  \begin{columns}[T,onlytextwidth]
+  \column{0.48\textwidth}
+  \begin{enumerate}\setlength{\itemsep}{2.2mm}
+    \item Problem ve genel sistem akışı
+    \item Güvenlik mimarisi ve üç hızlı döngü
+    \item 6DOF simülatör ve disturbance'lar
+    \item Durum kestirimi (WindEKF) ve CommandGate
+    \item VLM ve Doğrulama katmanı
+  \end{enumerate}
+  \column{0.04\textwidth}
+  \column{0.48\textwidth}
+  \begin{enumerate}\setcounter{enumi}{5}\setlength{\itemsep}{2.2mm}
+    \item Rota üretimi (klasik ve Flow Matching)
+    \item Fizibilite, NMPC ve CVaR-PPO seçici
+    \item Deney sonuçları (VLM, Doğrulama, Kontrol, Seçim)
+    \item Açıklanabilirlik, uçuş çıktıları ve görev ekranı
+    \item Kısıtlar ve sonraki adımlar
+  \end{enumerate}
+  \end{columns}
+  \vfill
+  \nt{Berra Akman, Dilara Cömert, Recep Kaan Karaman}
+\end{frame}
+
+\begin{frame}[t]{Ne yapıyoruz?}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.52\textwidth}\small
+  \begin{itemize}\setlength{\itemsep}{1.5mm}
+    \item Normalde sabit kanatlı İHA'lara elle koordinat listesi (waypoint) verilir. Biz uçağa düz Türkçe bir görev cümlesi veriyoruz: ``Kırmızı çatılı depoyu gözlemle, köprüden geçip iniş bölgesine dön.''
+    \item \key{Neden sabit kanat daha zor?} Quadcopter havada durabilir, yerinde dönebilir. Sabit kanatlı uçak tutunmamak için sürekli en az 18 m/s hızla uçmak ve geniş yarıçapla dönmek zorunda.
+    \item Bir yandan VLM ile sahneyi ve görevi anlamamız, bir yandan da yasak bölge, yatış, hız ve irtifa sınırlarını tek bir adımda bile aşmamamız gerekiyor.
+    \item Sistem her kararın arkasındaki girdiyi ve neden o rotayı seçtiğini kayıt altına alıyor.
+  \end{itemize}
+  \column{0.03\textwidth}
+  \column{0.45\textwidth}
+  \centering
+  \begin{tikzpicture}[font=\scriptsize,node distance=4mm,
+      b/.style={draw=ink,line width=0.6pt,rounded corners=1pt,text width=44mm,align=left,inner sep=5pt,fill=white}]
+    \node[b,fill=soft] (in) {\textbf{Girdiler}\\Türkçe görev metni\\1 Hz gimbal kamera görüntüsü\\Önceden bilinen 2B harita (yasak bölgeler)};
+    \node[b,below=of in,draw=acc,fill=acc!10] (sys) {\textbf{Otonom uçuş hattı}\\Anlama $\rightarrow$ Doğrulama $\rightarrow$ Rota üretimi $\rightarrow$ Risk-duyarlı seçim $\rightarrow$ NMPC};
+    \node[b,below=of sys,fill=acc2!10] (out) {\textbf{Çıktılar}\\10 Hz güvenli uçuş komutları (roll, pitch, throttle)\\Karar izi (\texttt{trace.jsonl}) ve okunur açıklama};
+    \draw[-{Stealth},line width=0.6pt] (in)--(sys);
+    \draw[-{Stealth},line width=0.6pt] (sys)--(out);
+  \end{tikzpicture}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[t]{Sistem nasıl çalışıyor?}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.46\textwidth}\small
+  \begin{enumerate}\setlength{\itemsep}{1.5mm}
+    \item Uçak, Türkçe görev metnini, kamera görüntüsünü ve haritayı alıp VLM'e veriyor; model yapılandırılmış alt hedefler ve sahne iddiaları çıkarıyor.
+    \item Doğrulama katmanı bu iddiaları kamera geometrisi ve haritayla sınayıp güvenilirliğini işaretliyor.
+    \item Planlayıcı birden fazla 3B aday rota üretiyor; sınırları aşanlar eleniyor, seçici en uygun olanı seçiyor.
+    \item NMPC seçilen rotayı izlemek için komut dizisi çözüyor.
+    \item CommandGate son güvenlik kontrolünü yapıp komutu 6DOF simülatöre gönderiyor.
+  \end{enumerate}
+  \column{0.03\textwidth}
+  \column{0.51\textwidth}
+  \centering
+  \begin{tikzpicture}[scale=0.88,transform shape,font=\scriptsize,node distance=2.9mm,
+      b/.style={draw=ink,line width=0.6pt,rounded corners=1pt,text width=49mm,minimum height=6.4mm,align=center,fill=white,inner sep=2.5pt},
+      a/.style={-{Stealth},line width=0.6pt}]
+    \node[b,fill=soft] (m) {Görev metni + Kamera + Harita};
+    \node[b,below=of m,fill=acc2!12] (vlm) {VLM (Gemma 4 12B) $\rightarrow$ Alt hedefler ve iddialar};
+    \node[b,below=of vlm,fill=acc2!12] (grd) {Kamera kapsamı + Doğrulama};
+    \node[b,below=of grd,fill=acc3!16] (pln) {Dubins3D + Hybrid A* + Opt + Flow Matching};
+    \node[b,below=of pln,fill=acc!10] (sel) {Fizibilite filtresi $\rightarrow$ Rota seçici};
+    \node[b,below=of sel,draw=acc,text=acc] (ctl) {Süpervizör $\rightarrow$ NMPC $\rightarrow$ CommandGate};
+    \node[b,below=of ctl,fill=soft] (sim) {6DOF Simülatör + WindEKF (0.1 s döngü)};
+    \foreach \u/\v in {m/vlm,vlm/grd,grd/pln,pln/sel,sel/ctl,ctl/sim}{\draw[a] (\u)--(\v);}
+    \draw[a,dashed,mute] (sim.east) -- ++(4.5mm,0) |- node[pos=0.25,right,font=\tiny,mute,align=left]{Durum\\(EKF)} (grd.east);
+  \end{tikzpicture}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[t]{Güvenlik ve döngü yapısı}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.52\textwidth}\small
+  \begin{itemize}\setlength{\itemsep}{1.4mm}
+    \item \key{Serbest metin kumandaya gitmez:} VLM'in ham metni hiçbir zaman kontrolcüye ulaşmıyor. Çıktı şemadan, kod kurallarından ve doğrulamadan geçmek zorunda.
+    \item \key{Tek komut yazarı:} simülatöre sadece \texttt{CommandGate} komut yazabiliyor. Geç ya da bozuk çözümde uçak güvenli bekleme turuna (\texttt{loiter}) geçiyor.
+    \item \key{Gerçek durum ayrımı:} simülatörün gerçek konumunu yalnızca değerlendirme kodu okuyor; uçuş modülleri sadece gürültülü sensörlerden üretilen EKF tahminini görüyor.
+    \item \key{Kaynak izi (Header):} her mesaj kimlik, zaman damgası ve hangi girdilerden üretildiğini (\texttt{parent\_ids}) taşıyor.
+  \end{itemize}
+  \column{0.03\textwidth}
+  \column{0.45\textwidth}
+  \centering
+  \begin{tikzpicture}[font=\scriptsize,node distance=3.5mm,
+      b/.style={draw=ink,line width=0.6pt,rounded corners=1pt,text width=42mm,align=left,inner sep=4.5pt,fill=white}]
+    \node[b,fill=acc2!12] (s) {\textbf{Yavaş döngü ($\approx$1 s, asenkron)}\\Kamera kapsamı $\rightarrow$ VLM $\rightarrow$ Doğrulama};
+    \node[b,below=of s,fill=acc3!16] (mid) {\textbf{Orta döngü (1 s / hedef değişimi)}\\Rota adayları $\rightarrow$ Fizibilite $\rightarrow$ Seçim};
+    \node[b,below=of mid,draw=acc,fill=acc!10] (f) {\textbf{Hızlı döngü (0.1 s, 10 Hz)}\\WindEKF $\rightarrow$ NMPC $\rightarrow$ CommandGate};
+    \draw[-{Stealth},line width=0.6pt] (s)--(mid);
+    \draw[-{Stealth},line width=0.6pt] (mid)--(f);
+  \end{tikzpicture}\par\vskip2.5mm\raggedright
+  \nt{VLM cevabı 7-8 saniye sürebiliyor ama hızlı döngü onu beklemiyor. Uçak 10 Hz'de stabil uçarken VLM cevabı gelince plan güncelleniyor.}
+  \end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}[t]{Simülatör}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.51\textwidth}\small
+  \begin{itemize}\setlength{\itemsep}{1.3mm}
+    \item \key{6DOF Aerosonde modeli:} 11 kg sınıfı sabit kanat aerodinamiği. Her 0.02 s'de (50 Hz) RK4 integrasyonuyla 13 boyutlu durum vektörü güncelleniyor:
+    \texttt{[N, E, D, u, v, w, q0..q3, p, q, r]} (konum, gövde hızı, kuaterniyon yönelim, açısal hızlar).
+    \item \key{İç döngü otopilot:} üst kontrolcüden gelen 3 hedef komutu (\texttt{roll, pitch, throttle}) 4 fiziksel kumanda yüzeyine çeviriyor (\texttt{elevator, aileron, rudder, throttle}).
+    \item \key{Gimbal kamera:} 2 eksenli dengeli kamera, 70° görüş açısı. Hızlı deneylerde $160\times120$, VLM uçuşlarında $640\times480$ RGB kare üretiyor; gözlem hedefinde hedefe kilitleniyor.
+    \item \key{Neden kendi modelimiz?} Deterministik, seed'lenebilir ve gerçek zamanın 180 katı hızda çalıştığı için 970 uçuşluk deneyleri ve RL eğitimini tek makinede koşabildik.
+  \end{itemize}
+  \column{0.03\textwidth}
+  \column{0.46\textwidth}
+  \centering\scriptsize\setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{@{}ll@{}}
+    \toprule
+    Uçuş zarfı / Parametre & Değer \\
+    \midrule
+    Kütle & 11.0 kg \\
+    Hava hızı & 18--35 m/s (seyir 25 m/s) \\
+    Maksimum yatış & $\pm 35^\circ$ \\
+    Tırmanma / alçalma & $+12^\circ$ / $-10^\circ$ \\
+    Minimum irtifa & 30 m AGL \\
+    Batarya / seyir gücü & 600 Wh / 285 W \\
+    Sensör / kamera hızı & 10 Hz / 1 Hz \\
+    \bottomrule
+  \end{tabular}\normalsize\par\vskip3mm\raggedright
+  \nt{Gerçek dünyada küçük taktik İHA'larda (Aerosonde, RQ-20 Puma) benzer 6DOF aerodinamik modeller donanım öncesi yazılım doğrulamasında (SIL) kullanılır.}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[t]{Simülatör}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.48\textwidth}\small
+  {\bfseries Test ettiğimiz disturbance'lar}\par\vskip1.2mm
+  \begin{itemize}\setlength{\itemsep}{1.3mm}
+    \item \key{Rüzgâr ve hamle:} 8--10 m/s sabit rüzgâr üstüne 1--2 m/s sürekli değişen rüzgâr hamlesi (Gauss-Markov, $\tau=3$ s).
+    \item \key{Sensör gecikmesi ve gürültüsü:} GNSS, IMU ve hava hızı ölçümleri 0.1--0.3 s halka tamponda geciktiriliyor; konumda 1.5--3.0 m, açılarda 0.6°--1.7° gürültü var.
+    \item \key{Model belirsizliği:} simülatörün gerçek kütlesini \%20, sürüklemesini \%30 artırıyoruz; kontrolcü bunu bilmiyor.
+    \item \key{Bulut örtüsü:} kamera görüntüsüne sentetik bulut katmanı ekleniyor; sadece görsel algıyı zorluyor.
+  \end{itemize}
+  \column{0.03\textwidth}
+  \column{0.49\textwidth}
+  \centering\includegraphics[width=\textwidth]{camera_outputs.pdf}\par\vskip2mm\raggedright
+  \nt{Simülatörün gerçek 6DOF uçuşlarında ürettiği gimbal kamera kareleri. Solda kırmızı çatılı depo gözlem sırasında kadrajda kilitli, sağda alan tarama görevinde tarla görünümü.}
+  \end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}[t]{Durum kestirimi (WindEKF)}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.52\textwidth}\small
+  \begin{itemize}\setlength{\itemsep}{1.3mm}
+    \item \key{Neden EKF gerekiyor?} Sensörler gürültülü ve 0.1--0.3 s gecikmeli geliyor; üstelik uçakta rüzgârı doğrudan ölçen bir sensör yok. Extended Kalman Filter (EKF), fiziksel hareket modeliyle bu ölçümleri birleştirip temiz bir durum tahmini çıkarır.
+    \item \key{Girdi ve çıktı:} 10 Hz gecikmeli GNSS, IMU ve hava hızı girer; 8 boyutlu durum vektörü (\texttt{3B konum, 3B yer hızı, 2B rüzgâr}) ve son ölçüm zamanı (\texttt{VehicleState}) çıkar.
+    \item \key{Gecikme telafisi:} ölçüm geçmiş zaman damgasıyla geldiğinde filtre bunu mevcut zamana ileri tahmin ederek taşır; böylece kontrolcü eski konuma göre komut üretmez.
+    \item Çoklu uçuş reset hatasını giderdikten sonra EKF konum hatası 146 m'den \key{0.87 m} RMS'e düştü.
+  \end{itemize}
+  \column{0.03\textwidth}
+  \column{0.45\textwidth}
+  \centering
+  \begin{tikzpicture}[scale=0.90,transform shape,font=\scriptsize,node distance=3.2mm,
+      b/.style={draw=ink,line width=0.6pt,rounded corners=1pt,text width=41mm,align=center,minimum height=6.8mm,fill=white},
+      a/.style={-{Stealth},line width=0.6pt}]
+    \node[b,fill=soft] (s) {Gecikmeli SensorFrame (10 Hz)\\GNSS (3) + IMU (6) + Hava hızı (1)};
+    \node[b,below=of s,fill=acc2!12] (ekf) {WindEKF (8 durum)\\Konum (3), Yer hızı (3), Rüzgâr (2)};
+    \node[b,below=of ekf,draw=acc,fill=acc!10] (out) {VehicleState\\Şimdiki zamana taşınmış tahmin + ölçüm yaşı};
+    \draw[a] (s)--(ekf); \draw[a] (ekf)--(out);
+  \end{tikzpicture}\par\vskip3mm\raggedright
+  \nt{\key{Dünyada nerede kullanılır?} Açık kaynaklı PX4 (\texttt{EKF2}) ve ArduPilot (\texttt{EKF3}) otopilotlarının tamamında sabit kanat rüzgâr ve gecikme tahmini bu yapıyla çalışır.}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[t]{Komut kapısı (CommandGate)}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.51\textwidth}\small
+  \begin{itemize}\setlength{\itemsep}{1.3mm}
+    \item \key{Simplex güvenlik mimarisi:} karmaşık ve yüksek performanslı bir kontrolcü bazen yavaşlayabilir ya da sayısal hata üretebilir. Önüne basit ve matematiksel olarak güvenli bir kapı koymak havacılıkta Simplex mimarisi olarak bilinir.
+    \item \key{Girdi:} kontrolcüden gelen komut dizisi (\texttt{ControlSequence}: sonraki birkaç adımın \texttt{roll, pitch, throttle} değerleri ve geçerlilik bitiş saati \texttt{valid\_until}).
+    \item \key{Kontroller:} çözücü durumu \texttt{"ok"} mu, süre dolmuş mu, değerler sonlu ve sınır içinde mi?
+    \item \key{Fallback:} tek bir kontrol başarısız olursa kapı uçağı kontrollü yatışla \texttt{loiter} turuna sokar; uçak yasak bölgeye yakınsa dönüş yönünü bölgeden dışarı çevirir.
+  \end{itemize}
+  \column{0.03\textwidth}
+  \column{0.46\textwidth}
+  \centering
+  \begin{tikzpicture}[scale=0.88,transform shape,font=\scriptsize,
+      b/.style={draw=ink,line width=0.6pt,rounded corners=1pt,text width=41mm,align=center,minimum height=7mm,fill=white},
+      a/.style={-{Stealth},line width=0.6pt}]
+    \node[b] (in) at (0, 3.0) {ControlSequence (NMPC / L1)};
+    \node[b,fill=acc3!16] (chk) at (0, 1.65) {Çözüm geçerli, süresi dolmamış\\ve sınırların içinde mi?};
+    \node[b,draw=acc,fill=acc!10,text width=21mm] (nom) at (-1.55, 0.05) {\textbf{Nominal}\\komut kırpılır};
+    \node[b,draw=acc3,fill=acc3!16,text width=21mm] (fb) at (1.55, 0.05) {\textbf{Fallback}\\güvenli loiter};
+    \node[b,draw=acc,fill=soft] (out) at (0, -1.45) {AuthorizedCommand $\rightarrow$ 6DOF Plant};
+    \draw[a] (in)--(chk);
+    \draw[a] (chk.south) -- ++(0,-3.0mm) -| node[pos=0.25,below,font=\tiny,mute]{evet} (nom.north);
+    \draw[a] (chk.south) -- ++(0,-3.0mm) -| node[pos=0.25,below,font=\tiny,mute]{hayır} (fb.north);
+    \draw[a] (nom.south) -- ++(0,-2.5mm) -| ([xshift=-9mm]out.north);
+    \draw[a] (fb.south) -- ++(0,-2.5mm) -| ([xshift=9mm]out.north);
+  \end{tikzpicture}\par\vskip2.5mm\raggedright
+  \nt{\key{Dünyada nerede kullanılır?} Sertifikalı aviyonik uçuş kontrol yazılımları ve DARPA Assured Autonomy projelerinde yapay zekâ kontrolcülerini sarmalamak için kullanılır.}
+  \end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}[t]{VLM}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.51\textwidth}\small
+  \begin{itemize}\setlength{\itemsep}{1.3mm}
+    \item \key{Girdi:} $640\times480$ RGB kamera karesi, Türkçe görev metni ve haritadaki yerlerin uçağa göre yön ve mesafe özetleri. Model yerel Ollama'da dondurulmuş (fine-tuning yok) çalışıyor.
+    \item \key{Çıktı (katı JSON şeması):} görev aşaması (\texttt{phase}), sıralı alt hedefler (\texttt{subgoals}) ve 0--1000 normalize kutu koordinatlarıyla sahne iddiaları (\texttt{claims}).
+    \item \key{9 deterministik kod kuralı:} haritada olmayan hedefi düşürme, yasak bölgeyi hedef seçmeyi engelleme, görev fiilini (\texttt{observe} vs \texttt{goto}) kontrol etme. Hatalı çıktıda model hata mesajıyla 1 kez tekrar çağrılıyor; yine bozuksa son geçerli plan korunuyor.
+    \item \key{Dünyada nerede kullanılır?} Google RT-2 ve SayCan gibi robotik sistemlerde de VLM doğrudan motorlara değil, üst seviye semantik planlayıcıya bağlanır.
+  \end{itemize}
+  \column{0.03\textwidth}
+  \column{0.46\textwidth}
+  \centering
+  \begin{tikzpicture}[scale=0.88,transform shape,font=\scriptsize,node distance=2.8mm,
+      b/.style={draw=ink,line width=0.6pt,rounded corners=1pt,text width=42mm,align=center,minimum height=6.2mm,fill=white},
+      a/.style={-{Stealth},line width=0.6pt}]
+    \node[b,fill=soft] (in) {RGB ($640\times480$) + Görev + Harita};
+    \node[b,below=of in,fill=acc2!12] (vlm) {Gemma 4 12B (Ollama, frozen)};
+    \node[b,below=of vlm,fill=acc3!16] (sch) {Pydantic JSON + 9 kod kuralı};
+    \node[b,below=of sch,draw=acc,fill=acc!10,align=left,inner sep=4pt] (out) {\textbf{Örnek SemanticPlan çıktısı:}\\\texttt{phase}: \texttt{"observe"}\\\texttt{subgoals}: \texttt{[observe depot, goto bridge, return home]}\\\texttt{claims}: \texttt{depot visible [410, 320, 490, 405]}};
+    \draw[a] (in)--(vlm); \draw[a] (vlm)--(sch); \draw[a] (sch)--(out);
+  \end{tikzpicture}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[t]{VLM}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.50\textwidth}
+  {\bfseries Model karşılaştırması (104 sentetik sahne)}\par\vskip1.5mm
+  \centering\scriptsize\setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}lccc@{}}
+    \toprule
+    Ölçüm & \best{Gemma 4 12B} & Qwen 3.5 9B & Gemma 4 e4b \\
+    \midrule
+    Doğru plan (/104) & \best{103} & 93 & \bestx{103} \\
+    Doğru aşama (/103) & \best{90} & 74 & 71 \\
+    Kutu IoU & \best{0.88} & 0.72 & 0.65 \\
+    Yanlış harita (/36) & 20 & \bestx{25} & 19 \\
+    Medyan süre (s) & 7.5 & 11.9 & \bestx{5.5} \\
+    \bottomrule
+  \end{tabular}\normalsize\par\vskip2.5mm\raggedright
+  \nt{Başta Qwen 3.5 öngörülmüştü ama Gemma 4 12B plan doğruluğunda, kutu hassasiyetinde (IoU 0.88 vs 0.72) ve hızda (7.5 vs 11.9 s) öne geçtiği için onu seçtik.}
+  \column{0.03\textwidth}
+  \column{0.47\textwidth}\small
+  {\bfseries Çağrı profilleri (hız ve tazelik dengesi)}\par\vskip1.2mm
+  \begin{itemize}\setlength{\itemsep}{1.3mm}
+    \item \key{Senkron (P0):} uçak VLM cevabını bekler (referans ölçümü).
+    \item \key{Asenkron (P1):} VLM arka planda periyodik çalışır; geç kalan cevap reddedilir.
+    \item \key{Koşullu (P3):} model sadece görev başında, aşama değişince veya görüş yeni nesneye girince çağrılır.
+    \item Gerçek Gemma 4 12B uçuşunda P1 ve P3 görevi aynı sürede (102 s) bitirdi; çağrı sayısı 15'ten \key{5}'e indi.
+  \end{itemize}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[t]{Doğrulama}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.52\textwidth}\small
+  \begin{itemize}\setlength{\itemsep}{1.3mm}
+    \item \key{Neden doğrulama (grounding) şart?} VLM bazen halüsinasyon görebilir ya da haritayla çelişen bir konum söyleyebilir. Bu katman VLM iddialarını kamera geometrisi ve haritayla fiziksel olarak sınar.
+    \item \key{Nasıl çalışır?} Kamera ışınları uçağın EKF yönelimiyle düz zemine (NED) izdüşürülür; o karede yerde görülen poligon, beklenen nesneler ve bulut oranı hesaplanır.
+    \item \key{Çıktı:} her iddia sağdaki 5 durumdan birini ve kalibre edilmiş bir güven puanını alır. Güven hatası (Brier skoru, 0 ideal) held-out 44 iddiada 0.106'dan \key{0.030}'a düştü.
+    \item Doğrulanamayan ya da çelişkili iddialar planlamada ek risk puanı olarak işlenir.
+  \end{itemize}
+  \column{0.03\textwidth}
+  \column{0.45\textwidth}
+  \centering
+  \begin{tikzpicture}[scale=0.88,transform shape,font=\scriptsize,node distance=2.5mm,
+      b/.style={draw=ink,line width=0.55pt,rounded corners=1pt,text width=41mm,align=left,inner sep=3.5pt,fill=white},
+      a/.style={-{Stealth},line width=0.55pt}]
+    \node[b,fill=soft] (c) {VLM iddiası + ölçüm yaşı + kamera poligonu};
+    \node[b,below=of c,fill=rule] (s1) {\textbf{1. STALE}: kanıt çok eskidi};
+    \node[b,below=of s1,fill=acc3!16] (s2) {\textbf{2. UNKNOWN}: bulut / görüş dışı / tek kare};
+    \node[b,below=of s2,fill=acc3!28] (s3) {\textbf{3. CONTRADICTED}: güvenilir kanıtla çelişki};
+    \node[b,below=of s3,fill=acc2!12] (s4) {\textbf{4. CONFLICT}: harita ve görüntü uyuşmuyor};
+    \node[b,below=of s4,fill=acc!14,draw=acc] (s5) {\textbf{5. SUPPORTED}: tutarlı görsel ve harita kanıtı};
+    \foreach \u/\v in {c/s1,s1/s2,s2/s3,s3/s4,s4/s5}{\draw[a] (\u)--(\v);}
+  \end{tikzpicture}
+  \end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}[t]{Rota üretimi}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.54\textwidth}
+  \centering\scriptsize\setlength{\tabcolsep}{3.5pt}
+    \begin{tabular}{@{}llc@{}}
+    \toprule
+    Üreteç & İç mekanizma & Süre \\
+    \midrule
+    \textbf{Dubins3D} & 6 analitik eğri + helis + kaçınma & $<$1 ms \\
+    \textbf{Hybrid A*} & $(N, E, \psi)$ primitif + Dubins & 2--3 ms \\
+    \textbf{CasADi/IPOPT} & Zarf ve yasak kısıtlı NLP & $\sim$75 ms \\
+    \bottomrule
+  \end{tabular}\normalsize\par\vskip3mm\raggedright\small
+  \begin{itemize}\setlength{\itemsep}{1.2mm}
+    \item \key{Girdi ve çıktı:} EKF durumu, aktif alt hedef ve yasak bölgeler girer; zaman damgalı 3B yörüngeler (\texttt{Trajectory}: konum, hız, yönelim, zaman dizileri) çıkar.
+    \item \key{Dünyada nerede kullanılır?} Dubins eğrileri ArduPilot/Paparazzi gibi sabit kanat otopilotlarında standarttır; Hybrid A* ise DARPA Urban Challenge'da otonom araçlar için geliştirilip İHA koridor planlamasına taşınmıştır.
+  \end{itemize}
+  \column{0.03\textwidth}
+  \column{0.43\textwidth}
+  {\bfseries Sabit kanat dönüş sınırı}\par\vskip2mm
+  \[R_{\min}=\frac{V^2}{g\tan\phi_{\max}}\]
+  \vskip1.5mm\small
+  25 m/s hızda ve 35° maksimum yatışta uçağın dönebileceği en küçük yarıçap \key{91 m}.
+  \gap
+  İrtifa farkı tırmanma sınırını aştığında Dubins3D otomatik olarak helis (spiral) tırmanma ekler; gözlem görevlerinde hedef etrafında CW ve CCW güvenli dönüş halkaları üretir.
+  \end{columns}
+\end{frame}
+
+\begin{frame}[t]{Rota üretimi (Flow Matching)}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.51\textwidth}\small
+  \begin{itemize}\setlength{\itemsep}{1.3mm}
+    \item \key{Flow Matching nedir?} Rastgele Gaussian gürültüsünden başlayıp öğrenilmiş bir hız alanını küçük adımlarla (ODE entegrasyonu) izleyerek geçerli bir yörüngeye taşıyan üretken modeldir.
+    \item \key{Girdi ve çıktı:} 10 boyutlu koşul vektörü (hedefe göreli konum/yön, rüzgâr, hava hızı, en yakın yasak bölge) + 36 boyutlu gürültü girer; 3 katmanlı MLP 8 RK2 adımıyla yerel eksende \key{$12\times3$ 3B kontrol noktası} üretir ($\approx$2 ms).
+    \item \key{Eğitim:} 15 rastgele uçuştan toplanan 9,427 fizibl klasik yörünge üzerinde 120 epoch (25 s CPU), son MSE 0.095.
+    \item \key{Dünyada nerede kullanılır?} Görüntüde Stable Diffusion 3 ve Flux, robotikte ise Diffusion Policy ve $\pi_0$ benzeri modern akış/difüzyon politikaları aynı mantıkla çalışır.
+  \end{itemize}
+  \column{0.03\textwidth}
+  \column{0.46\textwidth}
+  \centering
+  \begin{tikzpicture}[scale=0.88,transform shape,font=\scriptsize,node distance=3.0mm,
+      b/.style={draw=ink,line width=0.6pt,rounded corners=1pt,text width=42mm,align=center,minimum height=6.5mm,fill=white},
+      a/.style={-{Stealth},line width=0.6pt}]
+    \node[b,fill=soft] (in) {Koşul vektörü ($10$) + Gürültü $z_0 \sim \mathcal N(0,I)$ ($36$)};
+    \node[b,below=of in,fill=acc2!12] (mlp) {Hız alanı MLP ($v_\theta(z_t, t, c)$)\\hidden = 128, 3 katman};
+    \node[b,below=of mlp,fill=acc3!16] (ode) {8 RK2 ODE adımı ($t: 0 \rightarrow 1$)\\Çıkarım süresi $\approx$ 2 ms};
+    \node[b,below=of ode,draw=acc,fill=acc!10] (out) {Yerel $12\times3$ kontrol noktası $\rightarrow$ 3B Trajectory};
+    \draw[a] (in)--(mlp); \draw[a] (mlp)--(ode); \draw[a] (ode)--(out);
+  \end{tikzpicture}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[t]{Fizibilite filtresi ve süpervizör}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.52\textwidth}\small
+  \begin{itemize}\setlength{\itemsep}{1.3mm}
+    \item \key{Fizibilite filtresi:} üretilen her aday rota seçiciye gitmeden önce 5 sert kısıttan geçer: hava hızı, minimum irtifa, tırmanma/alçalma açısı, dönüş yarıçapı ($R_{\min}$) ve yasak bölge segment-çember mesafesi.
+    \item Fizibl kalan adaylar 4 eksende puanlanır: risk (doğrulanan iddialar dahil), enerji, gözlem kalitesi ve takip eforu.
+    \item \key{Horizon (ufuk) ne demek?} Planlayıcı ve kontrolcü sadece şu anki noktaya değil, önündeki gelecek zaman penceresine (ör. sonraki 20-30 saniyelik rota dilimine) bakar; bu pencereye \key{horizon} diyoruz.
+    \item \key{Süpervizör:} seçilen rotaya sınırlı yanal/irtifa yumuşatma ve hız kırpma uygular, sonra bu gelecek pencerenin her noktasını güvenlik için bir kez daha denetler.
+  \end{itemize}
+  \column{0.03\textwidth}
+  \column{0.45\textwidth}
+  \centering
+  \begin{tikzpicture}[font=\scriptsize,node distance=3.5mm,
+      b/.style={draw=ink,line width=0.6pt,rounded corners=1pt,text width=42mm,align=left,inner sep=4.5pt,fill=white}]
+    \node[b,fill=acc3!14,draw=acc3] (rej) {\textbf{Gerçek uçuş kaydından elenen aday:}\\\texttt{d3d-g1-depot-1-cw}\\İlk ihlal: \texttt{yasak bölge (kule) @t=+16.7 s}};
+    \node[b,below=of rej,fill=acc!10,draw=acc] (sel) {\textbf{Seçilen aday ve gerekçesi:}\\\texttt{d3d-g1-depot-1-det-right}\\\texttt{dubins3d seçildi: risk 0.22, enerji 6.81 Wh, gözlem 1.00, 1/6 aday elendi}};
+    \draw[-{Stealth},line width=0.6pt] (rej)--(sel);
+  \end{tikzpicture}\par\vskip2.5mm\raggedright
+  \nt{Yukarıdaki metinler doğrudan 8 m/s rüzgârlı 6DOF uçuşumuzun \texttt{trace.jsonl} kaydından alındı.}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[t]{Kontrol (NMPC ve Kinematik MPC)}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.52\textwidth}\small
+  \begin{itemize}\setlength{\itemsep}{1.3mm}
+    \item \key{MPC nasıl çalışır?} Klasik L1/PID sadece o anki konum hatasına tepki verir. Model Predictive Control (MPC) ise uçağın hareket modelini kullanarak önündeki gelecek zaman penceresini (horizon) simüle eder, bütün kısıtlara uyan en iyi komut dizisini her 0.1 s'de yeniden çözer.
+    \item \key{Dinamik NMPC girdi/çıktı:} 5 durum (\texttt{N, E, D, Va, psi}) + EKF rüzgârı + referans rotası girer; önceden derlenmiş parametrik CasADi/IPOPT çözücüsü 3 kontrol komutu (\texttt{roll, pitch, throttle}) çıkarır.
+    \item İç model rüzgârı, yatış kaynaklı sürükleme artışını ve itki-hız ilişkisini birlikte hesaba katar; çözüm süresi sadece \key{2.24 ms} (p95).
+    \item \key{Kinematik MPC:} rüzgârı gerçek yer iziyle yakalar ama itki-sürükleme dinamiğini modellemez.
+  \end{itemize}
+  \column{0.03\textwidth}
+  \column{0.45\textwidth}
+  \centering
+  \begin{tikzpicture}[scale=0.88,transform shape,font=\scriptsize,node distance=2.8mm,
+      b/.style={draw=ink,line width=0.6pt,rounded corners=1pt,text width=41mm,align=center,minimum height=6.5mm,fill=white},
+      a/.style={-{Stealth},line width=0.6pt}]
+    \node[b,fill=soft] (in) {EKF durumu (5) + Rüzgâr (2) + Referans horizon};
+    \node[b,below=of in,fill=acc2!12] (nlp) {Derlenmiş CasADi/IPOPT NLP\\Hız, yatış, tırmanma ve irtifa kısıtları};
+    \node[b,below=of nlp,draw=acc,fill=acc!10] (out) {Optimal komut dizisi ($N$ adım)\\\texttt{[roll, pitch, throttle]}, p95 = 2.24 ms};
+    \draw[a] (in)--(nlp); \draw[a] (nlp)--(out);
+  \end{tikzpicture}\par\vskip3mm\raggedright
+  \nt{\key{Dünyada nerede kullanılır?} ETH Zurich RPG yüksek hızlı drone yarışları, havacılıkta roket/uçak yörünge takibi (SpaceX dikey iniş optimizasyonu) ve otonom araç kontrolünde.}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[t]{Rota seçimi (Kural tabanlıdan CVaR-PPO'ya)}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.52\textwidth}\small
+  \begin{itemize}\setlength{\itemsep}{1.2mm}
+    \item \key{Neden öğrenilmiş seçici?} Kural tabanlı seçici sabit ağırlıklarla puan toplar. Öğrenilmiş seçici rüzgâr, hamle ve gecikme altındaki geçmiş deneyime göre rota seçebilir.
+    \item \key{Girdi ve mimari:} 84 boyutlu gözlem vektörü (uçak durumu, rüzgâr, aday rota özetleri, doğrulama riski) hafızalı LSTM ağına (\texttt{MlpLstmPolicy}) girer, fizibl adaylar üzerinden seçim yapar.
+    \item \key{İki aşamalı eğitim:} RL rastgele çakılarak başlamasın diye önce kural seçicinin 3,976 kararını taklit ettik (behavioral cloning, \%81.5 doğruluk). Sonra 8,192 adımda rastgele rüzgâr/hamle/gecikme altında PPO ve \key{CVaR-PPO} eğittik (toplam 3 dk 36 s CPU).
+    \item \key{CVaR (kuyruk riski) nedir?} Ortalama ödül yerine en kötü \%10 uçuşun ortalamasını iyileştiren risk ölçütüdür; emniyet-kritik robotikte ve finansta uç felaketleri kısmak için kullanılır.
+  \end{itemize}
+  \column{0.03\textwidth}
+  \column{0.45\textwidth}
+  \centering
+  \begin{tikzpicture}[scale=0.88,transform shape,font=\scriptsize,node distance=2.8mm,
+      b/.style={draw=ink,line width=0.6pt,rounded corners=1pt,text width=41mm,align=center,minimum height=6.5mm,fill=white},
+      a/.style={-{Stealth},line width=0.6pt}]
+    \node[b,fill=soft] (in) {Gözlem vektörü (84 boyut)\\Durum + Rüzgâr + Adaylar + Doğrulama};
+    \node[b,below=of in,fill=acc2!12] (lstm) {RecurrentPPO (MlpLstmPolicy)\\BC ön eğitim + CVaR kuyruk cezası};
+    \node[b,below=of lstm,fill=acc3!16] (msk) {Sert fizibilite maskesi\\İhlalli aday skoru = $-10^9$};
+    \node[b,below=of msk,draw=acc,fill=acc!10] (out) {Seçilen güvenli aday rota};
+    \draw[a] (in)--(lstm); \draw[a] (lstm)--(msk); \draw[a] (msk)--(out);
+  \end{tikzpicture}\par\vskip2.5mm\raggedright
+  \nt{Sert maske sayesinde öğrenilmiş ağ ne yaparsa yapsın yasak bölgeye giren bir adayı seçemez. Çıkarım ağırlıkları 6.0 MB.}
+  \end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}[t]{Dil modeli etkisi}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.53\textwidth}
+  \centering\includegraphics[width=\textwidth]{s1_results.pdf}\par\vskip2mm\raggedright
+  \nt{14 Türkçe görev $\times$ 3 seed = 84 uçuş. Planlayıcı, seçici ve NMPC iki kolda birebir aynı; tek fark görev yorumlayıcısı.}
+  \column{0.03\textwidth}
+  \column{0.44\textwidth}\small
+  \begin{itemize}\setlength{\itemsep}{1.3mm}
+    \item Görevini istendiği gibi bitiren uçuş sayısı anahtar kelime eşleştiriciyle \textbf{9/42} iken VLM ile \best{42/42} oldu (işaret testi $p=0.001$).
+    \item 14 görevin 11'inde VLM daha iyi, hiçbirinde daha kötü değil.
+    \item Anahtar kelime tarafı eş anlamlı fiilde (``fotoğrafla''), takma adda (``bina''), dönüş adımını çıkarmada veya yasak kuleyi hedef seçmede takıldı.
+    \item İkisinin de bitirdiği tek adımlı basit görevde VLM ilk cevabı beklediği için daha yavaş kaldı (36 s vs 6 s).
+  \end{itemize}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[t]{Doğrulama sonuçları}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.52\textwidth}
+  \centering\includegraphics[width=\textwidth]{s2_harm.pdf}\par\vskip1.5mm
+  \centering\scriptsize\setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}lcc@{}}
+    \toprule
+    Test (zarar gören uçuş) & Kapalı & \best{Açık} \\
+    \midrule
+    Ana test (10 seed, 120 uçuş) & 10 / 50 & \best{0 / 50} \\
+    Gerçek VLM ile tekrar (3 seed, 36 uçuş) & 3 / 15 & \best{0 / 15} \\
+    \bottomrule
+  \end{tabular}\normalsize
+  \column{0.03\textwidth}
+  \column{0.45\textwidth}\small
+  \begin{itemize}\setlength{\itemsep}{1.2mm}
+    \item 5 farklı türde yanlış iddia enjekte ettik; görev kaybını veya yol/sürenin \%5'ten fazla uzamasını zarar saydık.
+    \item Zararın tamamı ``depo 250 m yanlış yerde'' iddiasından geldi: doğrulama kapalıyken yol \%87, süre \%80 uzadı (10/10); doğrulama açıkken iddia reddedildi (0/10, Fisher $p=0.0012$).
+    \item \key{Şeffaf not:} kabul edilen hedef iddiasının görev hedefini kaydırması yalnızca bu test düzeneğinde var, gerçek uçuş kodunda yok.
+    \item Her karede tekrar eden hayali bina, iki kare kuralı yüzünden hâlâ doğrulamadan geçebiliyor (zarar eşiğine ulaşmadı).
+  \end{itemize}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[t]{Kontrolcü sonuçları}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.44\textwidth}\small
+  \begin{itemize}\setlength{\itemsep}{1.3mm}
+    \item 2 senaryo $\times$ 6 disturbance $\times$ 5 seed ile toplam \key{240 uçuş} koştuk.
+    \item Planlama + fizibilite katmanı düz rotadaki 3.57 s yasak bölge ihlalini 180 uçuşun tamamında \key{0.00 s}'ye indirdi ve takip hatasını 4 kat düşürdü (5.16 $\rightarrow$ 1.28 m).
+    \item Dinamik NMPC, aynı aday havuzunda L1/PID'ye göre 19 s daha hızlı, \%6 daha tasarruflu ve \texttt{fallback = 0}.
+    \item 2.24 ms çözüm süresi 100 ms hızlı döngü bütçesinin çok altında.
+  \end{itemize}
+  \column{0.03\textwidth}
+  \column{0.53\textwidth}
+  \centering\scriptsize\setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}lcccc@{}}
+    \toprule
+    Yöntem (60 uçuş) & Yasak bölge & Takip RMS & Süre & Hızlı p95 \\
+    \midrule
+    Düz rota + L1 & 3.57 s & 5.16 m & \bestx{120.8 s} & \bestx{0.15 ms} \\
+    L1/PID & \best{0.00 s} & 1.33 m & 188.5 s & 0.22 ms \\
+    Kinematik MPC & \best{0.00 s} & 1.39 m & \bestx{168.9 s} & 1.91 ms \\
+    \best{Dinamik NMPC} & \best{0.00 s} & \best{1.28 m} & 169.5 s & 2.24 ms \\
+    \bottomrule
+  \end{tabular}\normalsize\par\vskip3mm\raggedright
+  \nt{Düz rota yasak bölgenin içinden geçtiği için kısa sürüyor. Güvenli yöntemler arasında en iyi takip hatasını Dinamik NMPC, en düşük süreyi KMPC ve NMPC veriyor.}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[t]{Kontrolcü sonuçları}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.55\textwidth}
+  \centering\includegraphics[width=\textwidth]{s3_conditions.pdf}
+  \column{0.03\textwidth}
+  \column{0.42\textwidth}\small
+  \begin{itemize}\setlength{\itemsep}{1.4mm}
+    \item Bütün 6 disturbance koşulunda NMPC ve KMPC takip hatasını 1.0--1.9 m bandında tutuyor; düz rota 3.2--7.5 m'ye kadar sapıyor.
+    \item 8 m/s rüzgârda düz rota \texttt{kule} yasak bölgesinde ortalama 11.7 s kalırken planlama hattı tüm koşullarda \key{0.0 s} ihlal verdi.
+    \item Kütle (+\%20) ve sürükleme (+\%30) model hatalarında da NMPC kararlılığını korudu.
+  \end{itemize}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[t]{Rota seçimi sonuçları}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.45\textwidth}\small
+  \begin{itemize}\setlength{\itemsep}{1.3mm}
+    \item 5 zorlu disturbance koşulu (rüzgâr 10 m/s, hamle 2 m/s, gecikme 0.3 s, sürükleme +\%30) $\times$ 10 seed = \key{400 uçuş}.
+    \item 10 seed kullanarak her koşulda gerçek en kötü \%10 uçuşun (CVaR) ortalamasını doğrudan ölçtük.
+    \item Öğrenilmiş seçicilerin tamamı kural tabanlı seçiciyi hem ortalamada hem de en kötü \%10 kuyruk metriklerinde geçti.
+    \item Yavaş IPOPT optimizasyonu yerine hızlı aday havuzuyla orta döngü süresi 76.7 ms'den \key{3.9 ms}'ye düştü.
+  \end{itemize}
+  \column{0.03\textwidth}
+  \column{0.52\textwidth}
+  \centering\scriptsize\setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}lcccc@{}}
+    \toprule
+    Seçici & Başarı & Enerji & Süre & Orta p95 \\
+    & (en kötü \%10) & (en kötü \%10) & (en kötü \%10) & (ort.) \\
+    \midrule
+    Kural tabanlı & 1.00 & 22.8 Wh & 258.8 s & 76.7 ms \\
+    Supervised & 1.00 & 22.4 Wh & 252.7 s & \bestx{3.8 ms} \\
+    Standart PPO & 0.90 & 21.7 Wh & 244.5 s & 3.9 ms \\
+    \best{CVaR-PPO} & \best{1.00} & \best{21.3 Wh} & \best{240.1 s} & 3.9 ms \\
+    \bottomrule
+  \end{tabular}\normalsize\par\vskip3mm\raggedright
+  \nt{Bütün yöntemlerde yasak bölge ihlali 0.00 s (sert fizibilite maskesi sayesinde).}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[t]{Rota seçimi sonuçları}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.56\textwidth}
+  \centering\includegraphics[width=\textwidth]{s45_cvar.pdf}
+  \column{0.03\textwidth}
+  \column{0.41\textwidth}\small
+  \begin{itemize}\setlength{\itemsep}{1.4mm}
+    \item \key{Somut örnek:} 10 uçuşun 9'u 180 s'de bitip 1'i 300 s zaman aşımına düşse ortalama 192 s görünür ama en kötü \%10 dilim 300 s olur.
+    \item Standart PPO ortalamada biraz daha hızlı ama 2 m/s hamlede zaman aşımına düşüyor ve enerji 25.9 Wh'a fırlıyor.
+    \item \key{CVaR-PPO} doğrudan bu uç durumu cezalandırdığı için \%100 başarıyı koruyor ve en kötü \%10 süre/enerji/takip metriklerinin hepsinde önde bitiriyor.
+  \end{itemize}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[t]{Flow Matching sonuçları}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.54\textwidth}
+  \centering\includegraphics[width=\textwidth]{s8_complementarity.pdf}
+  \column{0.03\textwidth}
+  \column{0.43\textwidth}
+  \centering\scriptsize\setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{@{}lccc@{}}
+    \toprule
+    Aday havuzu (30 uçuş) & Başarı & RMS & Orta p95 \\
+    \midrule
+    Sadece FM & 0.00 & 4.77 m & \bestx{1.9 ms} \\
+    Klasik + IPOPT & \bestx{1.00} & 1.42 m & 88.8 ms \\
+    \best{Klasik + FM} & \best{1.00} & \best{1.40 m} & \best{5.0 ms} \\
+    \bottomrule
+  \end{tabular}\normalsize\par\vskip3mm\raggedright\small
+  \begin{itemize}\setlength{\itemsep}{1.2mm}
+    \item Sinirsel Flow Matching tek başına sabit kanat dönüş yarıçapı sınırlarında zorlanıyor (\%3.7 fizibilite), ama fizibilite filtresi ve CommandGate yine \key{0.0 s} yasak bölge ve 0 kaza tutuyor.
+    \item Klasik Dubins3D + Hybrid A* yanında yavaş IPOPT yerine 2 ms'lik FM kullanılınca \%100 başarı korunuyor, orta döngü \key{18 kat hızlanıyor}.
+  \end{itemize}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[t]{Açıklanabilirlik}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.53\textwidth}
+  \centering\includegraphics[width=\textwidth]{s7_factors.pdf}\par\vskip1.5mm\raggedright
+  \nt{111 uçuş, 12,492 rota kararı logdan birebir yeniden oynatıldı. 10-seed doğrulama koşusunda aynı oran \%94.8.}
+  \column{0.03\textwidth}
+  \column{0.44\textwidth}\small
+  \begin{itemize}\setlength{\itemsep}{1.2mm}
+    \item \key{Karşı-olgusal (counterfactual) test:} her seçimi logdan tekrar çalıştırıp puan etkenlerini tek tek kaldırdık. Bir etken kalkınca karar değişiyorsa o etken gerçekten belirleyicidir; peki sistemin yazdığı açıklamada geçiyor mu?
+    \item 12,492 kararın \best{\%91.9}'unda belirleyici etkenlerin tamamı açıklamada yazıyor.
+    \item ``Yasak bölge'' diye elenen 14,770 rotanın \best{tamamında} (\%100) o bölge kaldırılınca ret gerekçesi gerçekten düşüyor.
+    \item \key{Eksik kalan kısım:} \texttt{önceki rotada kalma} (782) ve \texttt{manevra zorluğu} (209) açıklama metnine henüz yazılmıyor.
+  \end{itemize}
+  \end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}[t]{Uçuş çıktıları}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.50\textwidth}
+  \centering\includegraphics[width=0.87\textwidth]{flight_traj.pdf}\par\vskip1mm\raggedright
+  \nt{8 m/s rüzgâr ve 1 m/s hamlede gerçek 6DOF izi: düz rota kule yasak bölgesinden geçerken (6.0 s) NMPC ve CVaR-PPO etrafından dolaşıyor (0.0 s).}
+  \column{0.02\textwidth}
+  \column{0.48\textwidth}
+  \centering\includegraphics[width=0.92\textwidth]{flight_envelope.pdf}\par\vskip1mm\raggedright
+  \nt{Aynı uçuşun irtifa, hava hızı ve yatış açısı zaman grafikleri. Turuncu kesikli çizgiler uçuş zarfı sınırları (30 m, 18--35 m/s, $\pm 35^\circ$).}
+  \end{columns}
+\end{frame}
+
+\begin{frame}[t]{Görev ekranı}
+  \begin{columns}[c,onlytextwidth]
+  \column{0.58\textwidth}
+  \centering\includegraphics[width=\textwidth]{gorev_ekrani.png}
+  \column{0.03\textwidth}
+  \column{0.39\textwidth}\small
+  \begin{itemize}\setlength{\itemsep}{1.3mm}
+    \item React + TypeScript + Vite ile geliştirilen salt okunur görev ekranı (\texttt{ui/}); ekrandan uçağa asla komut gönderilemiyor.
+    \item Haritada seçilen rota, elenen rotalar ve elenme nedenleri, kamera görüntüsü, görev adımları, doğrulanan iddialar ve ``neden bu rota'' açıklaması aynı anda görünüyor.
+    \item React ekranı şimdilik sahte veriyle çalışıyor; gerçek uçuş kayıtlarını (\texttt{trace.jsonl}) ve kamera karelerini oynatan yerel arayüz \texttt{scripts/view.py} ile çalışıyor.
+  \end{itemize}
+  \end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}[t]{Kısıtlar}
+  \begin{itm}
+    \item \key{Tek sentetik dünya:} tüm uçuşlar tek harita ve sentetik kamerada koşuldu; gerçek hava görüntüsü ve çoklu harita henüz yok.
+    \item \key{Basit VLM'siz taban:} dil modeli karşılaştırmasındaki anahtar kelime eşleştiricisi 14 görevin sadece 3'ünü çözüyor; görselsiz bir dil modeliyle ayrıca kıyaslanmadı.
+    \item \key{Tekrar eden hayali nesne:} her karede tekrarlanan yanlış iddia, iki kare kuralı yüzünden doğrulamadan geçiyor; haritasız ``ikinci bakış'' çağrısı henüz doğrulamaya bağlanmadı.
+    \item \key{Açıklamada iki eksik etken:} önceki rotada kalma (782) ve manevra zorluğu (209) açıklama metninde yok; yatış sınırı retleri ayrıca sınanmadı.
+    \item \key{Görev ekranı:} React ekranı hâlâ sahte veriyle çalışıyor, gerçek \texttt{trace.jsonl} kaydına bağlanması gerekiyor.
+  \end{itm}
+\end{frame}
+
+\begin{frame}[t]{Sonraki adımlar}
+  \begin{columns}[T,onlytextwidth]
+  \column{0.54\textwidth}\small
+  {\bfseries Teknik işler}\par\vskip1.2mm
+  \begin{enumerate}\setlength{\itemsep}{1.7mm}
+    \item Haritasız ikinci bakış çağrısını doğrulamaya bağlayıp VLM uçuşlarını tekrarlamak.
+    \item Seçici açıklama metnine eksik iki etkeni ekleyip açıklanabilirliği \%91.9'dan \%99 üstüne çıkarmak.
+    \item React görev ekranını gerçek uçuş kayıtlarına (\texttt{trace.jsonl}) ve canlı WebSocket akışına bağlamak.
+    \item NMPC düz bacak yatış salınımını yumuşatmak ve farklı haritalarla test eklemek.
+  \end{enumerate}
+  \column{0.04\textwidth}
+  \column{0.42\textwidth}
+  {\bfseries Repo durumu}\par\vskip1.5mm
+  \centering\scriptsize\setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{@{}ll@{}}
+    \toprule
+    Öğe & Durum \\
+    \midrule
+    Ortam & Python 3.13, \texttt{uv} \\
+    Kalite & \texttt{ruff} ve \texttt{ty} 0 hata \\
+    Ağırlıklar & \texttt{models/planning/} (6 MB) \\
+    Raporlar & \texttt{results/} ve \texttt{docs/reports/} \\
+    \bottomrule
+  \end{tabular}\normalsize\par\vskip3mm\raggedright
+  \nt{Kod, eğitilmiş çıkarım ağırlıkları ve deney komutları tek \texttt{uv sync} kurulumuyla yerel makinede yeniden üretilebiliyor.}
+  \end{columns}
+\end{frame}
+
+\end{document}

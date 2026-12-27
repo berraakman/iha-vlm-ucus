@@ -19,6 +19,9 @@ htmlcov/
 *.safetensors
 *.ckpt
 *.pdf
+!docs/slides/sunum.pdf
+docs/slides/build/
+docs/slides/fig/
 *.jpg
 *.jpeg
 *.png
