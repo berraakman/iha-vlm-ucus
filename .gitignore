@@ -21,6 +21,7 @@ htmlcov/
 *.ckpt
 *.pdf
 !docs/slides/sunum.pdf
+!docs/reports/*.pdf
 docs/slides/build/
 docs/slides/fig/
 *.jpg
